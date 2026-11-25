@@ -7,7 +7,7 @@ import pandas as pd
 import numpy as np
 from collections import Counter
 import matplotlib.pyplot as plt
-from decimal import Decimal, InvalidOpeartion
+from decimal import Decimal, InvalidOperation
 
 def draw_histogram (save_path, idx, identifier, hist_values) :
     table_name, variable_name = identifier.split(' - ')
