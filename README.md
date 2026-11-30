@@ -144,6 +144,23 @@ The following three Agent Skills support cross-center quality assessment of stru
 | [`MIMIC_to_QUIQ.ipynb`](<LYDUS_codes_to_QUIQ/MIMIC_to_QUIQ.ipynb>) | Example conversion from MIMIC source data to QUIQ. |
 | [`SYNTHEA_to_QUIQ.ipynb`](<LYDUS_codes_to_QUIQ/SYNTHEA_to_QUIQ.ipynb>) | Example conversion from Synthea source data to QUIQ. |
 
+## License
+
+This project is distributed under the MIT License.
+See the [LICENSE](LICENSE) file for details.
+
+## Software Bill of Materials (SBOM)
+
+LYDUS provides a Software Bill of Materials (SBOM) for released versions
+of the software.
+
+The SBOM is automatically generated using
+[Syft](https://github.com/anchore/syft) in SPDX JSON format and is
+published with each GitHub Release.
+
+The SBOM provides information about detected software dependencies,
+versions, and available license metadata.
+
 ## Notes
 
 - The repository is updated over time. Confirm the latest versions of scripts and configurations before running analyses.
