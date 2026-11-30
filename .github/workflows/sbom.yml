@@ -1,0 +1,28 @@
+name: Generate SPDX SBOM
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  generate-sbom:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: lydus-sbom.spdx.json
+          artifact-name: lydus-sbom.spdx.json
+          upload-artifact: true
+          upload-release-assets: true
