@@ -146,20 +146,13 @@ The following three Agent Skills support cross-center quality assessment of stru
 
 ## License
 
-This project is distributed under the MIT License.
-See the [LICENSE](LICENSE) file for details.
+This project is distributed under the MIT License. See the [LICENSE](LICENSE) file for details. <br>
+Third-party libraries used by LYDUS are subject to their respective licenses.
 
-## Software Bill of Materials (SBOM)
+## Dependencies
 
-LYDUS provides a Software Bill of Materials (SBOM) for released versions
-of the software.
-
-The SBOM is automatically generated using
-[Syft](https://github.com/anchore/syft) in SPDX JSON format and is
-published with each GitHub Release.
-
-The SBOM provides information about detected software dependencies,
-versions, and available license metadata.
+The Python dependencies used by LYDUS are listed in [requirements.txt](requirements.txt). <br>
+The dependency list is maintained and updated alongside software updates to support transparency and reproducibility.
 
 ## Notes
 
