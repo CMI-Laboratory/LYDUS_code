@@ -1,11 +1,12 @@
 import re
 import openai
+from lydus_llm_utils import chat_params
 import argparse
 import yaml
 import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
-from typing import Tuple, Union
+from typing import Tuple
 from matplotlib.axes import Axes
 from tqdm import tqdm
 
@@ -60,7 +61,7 @@ def _run_clinical(df: pd.DataFrame, client: openai.OpenAI, model: str) -> Tuple[
         query = template + "\n" + row['Value']
         try:
             messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": query}]
-            response = client.chat.completions.create(model=model, messages=messages, temperature=0)
+            response = client.chat.completions.create(model=model, messages=messages, **chat_params(model))
             return response.choices[0].message.content
         except Exception:
             return None
@@ -114,7 +115,7 @@ def _run_radiology(df: pd.DataFrame, client: openai.OpenAI, model: str) -> Tuple
         query = template + "\n" + str(row['Value'])
         try:
             messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": query}]
-            response = client.chat.completions.create(model=model, messages=messages, temperature=0)
+            response = client.chat.completions.create(model=model, messages=messages, **chat_params(model))
             return response.choices[0].message.content
         except Exception:
             return None
@@ -190,7 +191,7 @@ if __name__ == '__main__':
     model_ver = config.get('model_ver')
     api_key = config.get('api_key')
 
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
 
     df_clinical, df_radiology, result_df, summary_df, \
     mean_clinical, std_clinical, mean_radiology, std_radiology = get_unstructured_fidelity(
