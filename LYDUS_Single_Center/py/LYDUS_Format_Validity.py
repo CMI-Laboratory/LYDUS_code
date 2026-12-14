@@ -3,16 +3,21 @@ import yaml
 import argparse
 import pandas as pd
 import openai
+from lydus_llm_utils import chat_params
 
 def match_code_regex (target_name, target_desc) : 
 
-    regex_cache = {'ICD-9' : '^[0-9]{3}(\.[0-9]{1,2})?$',
-                   'ICD-10' : '^[A-Z]{1}[0-9]{2}(\.[0-9]{1,2})?$',
-                   'ICD-11' : '^[A-Z0-9]{1}[A-Z]{1}[0-9]{1}[A-Z0-9]{1}(\.[A-Z0-9]{1,2})?$',
-                   'SNOMED-CT' : '^[0-9]{6,18}$',
-                   'RxNorm' :'^[0-9]{5,9}$',
-                   'LOINC' : '^[0-9]{1,6}\-[0-9]{1}$',
-                   'ATC' : '^[A-Z]{1}[0-9]{2}[A-Z]{2}[0-9]{2}$'}
+    # raw strings (issue #9). Patterns widened so valid codes are not rejected (issue #8):
+    #  ICD-9  : diagnosis 3 digits / V codes / E codes, procedure 2 digits + 1-2 decimals; dot optional (e.g. 4019, 3893, V4581)
+    #  ICD-10 : ICD-10-CM up to 4 alphanumerics after the category (S72.001A), dot optional (E149), or ICD-10-PCS 7 characters
+    #  RxNorm : RXCUIs can be short (1191 = aspirin)
+    regex_cache = {'ICD-9' : r'^([0-9]{2,3}(\.?[0-9]{1,2})?|V[0-9]{2}(\.?[0-9]{1,2})?|E[0-9]{3}(\.?[0-9])?)$',
+                   'ICD-10' : r'^([A-Z][0-9][0-9A-Z](\.?[0-9A-Z]{1,4})?|[0-9A-HJ-NP-Z]{7})$',
+                   'ICD-11' : r'^[A-Z0-9]{1}[A-Z]{1}[0-9]{1}[A-Z0-9]{1}(\.[A-Z0-9]{1,2})?$',
+                   'SNOMED-CT' : r'^[0-9]{6,18}$',
+                   'RxNorm' : r'^[0-9]{1,9}$',
+                   'LOINC' : r'^[0-9]{1,6}\-[0-9]{1}$',
+                   'ATC' : r'^[A-Z]{1}[0-9]{2}[A-Z]{2}[0-9]{2}$'}
 
     target_name = target_name.item().lower()
     target_desc = target_desc.item().lower()
@@ -59,7 +64,7 @@ def llm_define_regex (client, model, target_name, target_description) :
         model = model,
         messages = [{'role' : 'system', 'content' : system_prompt},
                     {'role' : 'user', 'content' : user_prompt}],
-        temperature = 0
+        **chat_params(model)
     )
 
     code_name = response.choices[0].message.content
@@ -83,7 +88,7 @@ def llm_define_regex (client, model, target_name, target_description) :
         model = model,
         messages = [{'role' : 'system', 'content' : system_prompt},
                     {'role' : 'user', 'content' : user_prompt}],
-        temperature = 0
+        **chat_params(model)
     )
 
     regex_for_target = response.choices[0].message.content
@@ -213,7 +218,7 @@ if __name__  == '__main__' :
         config = yaml.safe_load(file)
         
     quiq_path = config.get('quiq_path')
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     via_path = config.get('via_path')
     via = pd.read_csv(via_path)
     save_path = config.get('save_path')
