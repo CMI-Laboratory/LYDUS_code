@@ -92,6 +92,7 @@ def get_structured_fidelity(quiq:pd.DataFrame) -> pd.DataFrame:
     print('\nCategory : Procedure')
     df_procedure = df.loc[df['Mapping_info_1'].str.contains('procedure', case = False, na = False)]
     df_procedure = df_procedure[df_procedure['Is_categorical'] == 1] # 숫자값 포함 X
+    df_procedure = df_procedure[~df_procedure['Mapping_info_2'].str.contains('procedure_info', case = False, na = False)]  # procedure names only: Mapping_info_2 'procedure_info' (quantity, performed flag ...) excluded, like prescription_info
     df_procedure = df_procedure.dropna(subset = ['Patient_id', 'Value'])
     
     if len(df_procedure) > 0 : 
@@ -126,7 +127,7 @@ if __name__ == '__main__' :
         config = yaml.safe_load(file)
         
     quiq_path = config.get('quiq_path')
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
     
     df_results = get_structured_fidelity(quiq)
