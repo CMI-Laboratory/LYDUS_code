@@ -5,6 +5,7 @@ import argparse
 import pandas as pd
 import numpy as np
 import openai
+from lydus_llm_utils import chat_params
 import statsmodels.formula.api as smf
 import torch
 import torch.nn as nn
@@ -13,6 +14,23 @@ from sklearn.svm import OneClassSVM
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import RobustScaler
 from torch.utils.data import TensorDataset, DataLoader
+
+def resolve_name(answer, candidates) :
+    """Map an LLM / user answer to one of the candidate names ('TABLE - variable' or a Value).
+    Accepts the exact candidate, a case-insensitive match, or the bare variable name when it
+    exists in only one table. Otherwise the answer is returned unchanged."""
+    if answer is None :
+        return None
+    a = str(answer).strip().strip('\'"').strip()
+    cands = [str(c) for c in candidates]
+    if a in cands :
+        return a
+    lower = {c.lower() : c for c in cands}
+    if a.lower() in lower :
+        return lower[a.lower()]
+    bare = [c for c in cands if ' - ' in c and c.split(' - ', 1)[1].strip().lower() == a.lower()]
+    return bare[0] if len(bare) == 1 else a
+
 
 def make_var_list_text(var_list) :
     var_list_text = ''
@@ -38,7 +56,7 @@ def llm_ask_sex(client, model_ver, var_list_sex) :
         model = model_ver,
         messages = [{'role' : 'system', 'content' : system_prompt},
                     {'role' : 'user', 'content' : user_prompt}],
-        temperature = 0
+        **chat_params(model_ver)
     )
     
     var_name_sex = response.choices[0].message.content
@@ -62,7 +80,7 @@ def llm_ask_birthdate(client, model_ver, var_list_birthdate) :
         model = model_ver,
         messages = [{'role' : 'system', 'content' : system_prompt},
                     {'role' : 'user', 'content' : user_prompt}],
-        temperature = 0
+        **chat_params(model_ver)
     )
     
     var_name_birthdate = response.choices[0].message.content
@@ -97,12 +115,13 @@ def llm_ask_recommend(client, model_ver, var_name_target, n, var_list_candidate)
         model = model_ver,
         messages = [{'role' : 'system', 'content' : system_prompt},
                     {'role' : 'user', 'content' : user_prompt}],
-        temperature = 0
+        **chat_params(model_ver)
     )
     
     var_list_recommended_text = response.choices[0].message.content
     var_list_recommended_text = var_list_recommended_text.replace("'", '')
-    var_list_recommended = var_list_recommended_text.split('!')
+    # models often answer 'A! B! C' -> strip spaces, or ' B' never matches a variable name (issue #13)
+    var_list_recommended = [v.strip() for v in var_list_recommended_text.split('!') if v.strip()]
     print(f'RECOMMENDED VARIABLES : {var_list_recommended}')
     return var_list_recommended
     
@@ -145,15 +164,21 @@ def get_logical_accuracy(quiq:pd.DataFrame,
     df_quiq['Mapping_info_2'] = df_quiq['Mapping_info_2'].astype(str)
     df_quiq['Variable_type'] = df_quiq['Variable_type'].astype(str)
     df_quiq['Is_categorical'] = pd.to_numeric(df_quiq['Is_categorical'], errors = 'coerce')
+    # one type for the merge key: a column mixing numeric and text IDs (e.g. 12345 and 'P001') is read
+    # as ints and strings, and merging the sex / birthdate / event subsets then fails (int64 vs object)
+    df_quiq['Patient_id'] = df_quiq['Patient_id'].map(lambda x : x if pd.isna(x) else str(x))
+    # identify variables by (table, variable): 'TABLE - variable'. Same-named variables in different
+    # tables (e.g. valuenum in LABEVENTS and CHARTEVENTS) stay separate, and outputs show the table (issue #6)
+    df_quiq['Variable_name'] = df_quiq['Original_table_name'].astype(str) + ' - ' + df_quiq['Variable_name'].astype(str)
 
-    
+
     df_sex_quiq = df_quiq[df_quiq['Is_categorical'] == 1]
 
     var_list_sex = df_sex_quiq['Variable_name'].unique()
     if len(var_list_sex) > 0 :
         var_list_sex_text = make_var_list_text(var_list_sex)
 
-        var_name_sex = llm_ask_sex(client, model_ver, var_list_sex_text) # gpt 호출
+        var_name_sex = resolve_name(llm_ask_sex(client, model_ver, var_list_sex_text), var_list_sex) # gpt 호출
         print(f'FIND SEX VARIABLE : {var_name_sex}\n')
     else :
         var_name_sex = None
@@ -170,7 +195,7 @@ def get_logical_accuracy(quiq:pd.DataFrame,
     if len(var_list_birthdate) > 0 :
         var_list_birthdate_text = make_var_list_text(var_list_birthdate)
 
-        var_name_birthdate = llm_ask_birthdate(client, model_ver, var_list_birthdate_text) # gpt 호출
+        var_name_birthdate = resolve_name(llm_ask_birthdate(client, model_ver, var_list_birthdate_text), var_list_birthdate) # gpt 호출
         print(f'FIND BIRTHDATE VARIABLE : {var_name_birthdate}\n')
     else :
         var_name_birthdate = None
@@ -197,12 +222,13 @@ def get_logical_accuracy(quiq:pd.DataFrame,
     df_diagnosis_quiq = df_diagnosis_quiq.dropna(subset = ['Value', 'Event_date']) # na drop 
     
     df_prescription_quiq = df_quiq[df_quiq['Mapping_info_1'].str.contains('prescription', case = False, na = False)]
-    df_prescription_quiq = df_prescription_quiq[df_prescription_quiq['Mapping_info_2'].str.contains('drug', case = False, na = False)]
+    df_prescription_quiq = df_prescription_quiq[df_prescription_quiq['Mapping_info_2'].str.contains('prescription_name', case = False, na = False)]  # drug names only (prescription_info excluded)
     df_prescription_quiq = df_prescription_quiq[df_prescription_quiq['Is_categorical'] == 1]
     df_prescription_quiq = df_prescription_quiq.dropna(subset = ['Value', 'Event_date']) # na drop 
     
     df_procedure_quiq = df_quiq[df_quiq['Mapping_info_1'].str.contains('procedure', case = False, na = False)] 
     df_procedure_quiq = df_procedure_quiq[df_procedure_quiq['Is_categorical'] == 1]
+    df_procedure_quiq = df_procedure_quiq[~df_procedure_quiq['Mapping_info_2'].str.contains('procedure_info', case = False, na = False)]  # procedure names only: Mapping_info_2 'procedure_info' (quantity, performed flag ...) excluded, like prescription_info
     df_procedure_quiq = df_procedure_quiq.dropna(subset = ['Value', 'Event_date']) # na drop 
 
     df_others_quiq = pd.concat([df_diagnosis_quiq, df_prescription_quiq, df_procedure_quiq], axis = 0)
@@ -219,7 +245,9 @@ def get_logical_accuracy(quiq:pd.DataFrame,
     
     if operation_type_manual == True : 
         evaluate_mode = [-1]
-        if target_variable in df_event_quiq['Variable_name'].unique() : 
+        # target may be given as 'TABLE - variable' or, when unique, as the bare variable name
+        target_variable = resolve_name(target_variable, list(df_event_quiq['Variable_name'].unique()) + list(df_others_quiq['Value'].astype(str).unique()))
+        if target_variable in df_event_quiq['Variable_name'].unique() :
             var_list_target = [target_variable]
             evaluate_mode[0] = 0
         elif target_variable in df_others_quiq['Value'].unique() :
@@ -298,6 +326,7 @@ def get_logical_accuracy(quiq:pd.DataFrame,
         var_list_candidate = list(df_event_essential['Variable_name'].unique()) + list(df_others_essential['Value'].unique())
         var_list_candidate_text = make_var_list_text(var_list_candidate)# text로 만들어
         var_list_recommended = llm_ask_recommend(client, model_ver, var_name_target, recommend_num, var_list_candidate_text)
+        var_list_recommended = [resolve_name(v, var_list_candidate) for v in var_list_recommended]
 
 
         print('MAKE CLINICAL CONTEXT VECTOR')
@@ -399,8 +428,8 @@ def get_logical_accuracy(quiq:pd.DataFrame,
             X = df_merged.drop(['Patient_id', 'Target_date', f'{var_name_target}_val'], axis = 1)
             y = df_merged[f'{var_name_target}_val']
 
-            X.columns = X.columns.str.replace(r'\W', '_', regex = True) 
-            y.name = re.sub(r'\W', '_', y.name)
+            X.columns = X.columns.str.replace(r'(?a)\W', '_', regex = True).str.replace(r'^(\d)', r'v_\1', regex = True)
+            y.name = re.sub(r'^(\d)', r'v_\1', re.sub(r'(?a)\W', '_', y.name))
 
             formula = y.name
             formula += ' ~ '
@@ -643,7 +672,7 @@ if __name__ == '__main__' :
         config = yaml.safe_load(file)
 
     quiq_path = config.get('quiq_path')
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
     model_ver = config.get('model_ver')
     api_key = config.get('api_key')
@@ -658,28 +687,43 @@ if __name__ == '__main__' :
     outlier_num = 0
     total_num = 0
 
-    df_summary = pd.DataFrame(columns = ['Target Variable', 'Total Num', 'Outlier Num' 'Logical Accuracy (%)'])
-    for idx, var_name_target in enumerate(var_list_target) :
-        df_summary.at[idx, 'Target Variable'] = var_name_target
-        try :
-            df_summary.at[idx, 'Total Num'] = len(dict_total[var_name_target])
-            total_num += len(dict_total[var_name_target])
-            df_summary.at[idx, 'Outlier Num'] = len(dict_outlier[var_name_target])
-            outlier_num += len(dict_outlier[var_name_target])
-            df_summary.at[idx, 'Logical Accuracy (%)'] = (df_summary.at[idx, 'Total Num'] - df_summary.at[idx, 'Outlier Num']) / df_summary.at[idx, 'Total Num'] * 100
-            df_summary.at[idx, 'Logical Accuracy (%)'] = round(df_summary.at[idx, 'Logical Accuracy (%)'], 2)
+    def target_tables(name) :
+        # event targets are 'TABLE - variable'; diagnosis / prescription / procedure targets are a
+        # Value, so list the tables that hold it
+        table, _, var = str(name).partition(' - ')
+        if var and ((quiq['Original_table_name'].astype(str) == table) & (quiq['Variable_name'].astype(str) == var)).any() :
+            return table
+        rows = quiq[(quiq['Value'].astype(str) == str(name)) &
+                    quiq['Mapping_info_1'].astype(str).str.contains('diagnosis|prescription|procedure', case = False, na = False)]
+        return ', '.join(sorted(rows['Original_table_name'].astype(str).unique()))
 
-            if len(dict_outlier[var_name_target]) > 0 :
-                dict_outlier[var_name_target].to_csv(save_path + f'/outlier_{idx}_{var_name_target}.csv', index = False)
-        except :
+    df_summary = pd.DataFrame(columns = ['Original_table_name', 'Target Variable', 'Total Num', 'Outlier Num', 'Logical Accuracy (%)'])
+    for idx, var_name_target in enumerate(var_list_target) :
+        df_summary.at[idx, 'Original_table_name'] = target_tables(var_name_target)
+        df_summary.at[idx, 'Target Variable'] = var_name_target
+        if var_name_target not in dict_total or var_name_target not in dict_outlier :
+            # target could not be evaluated (e.g. no clinical context vector): not counted anywhere
             df_summary.at[idx, 'Total Num'] = np.nan
             df_summary.at[idx, 'Outlier Num'] = np.nan
             df_summary.at[idx, 'Logical Accuracy (%)'] = np.nan
+            continue
+
+        n_total = len(dict_total[var_name_target])
+        n_outlier = len(dict_outlier[var_name_target])
+        total_num += n_total
+        outlier_num += n_outlier
+        df_summary.at[idx, 'Total Num'] = n_total
+        df_summary.at[idx, 'Outlier Num'] = n_outlier
+        df_summary.at[idx, 'Logical Accuracy (%)'] = round((n_total - n_outlier) / n_total * 100, 2) if n_total > 0 else np.nan
+
+        if n_outlier > 0 :
+            # variable names may contain characters not allowed in file names (e.g. 'HR > 심박동수')
+            safe_name = re.sub(r'[\\/:*?"<>|]', '_', str(var_name_target)).strip()
+            dict_outlier[var_name_target].to_csv(save_path + f'/outlier_{idx}_{safe_name}.csv', index = False)
         
     df_summary.to_csv(save_path + '/logical_accuracy_summary.csv', index = False)
 
-    logical_accuracy = (total_num - outlier_num) / total_num * 100
-    logical_accuracy = round(logical_accuracy, 2)
+    logical_accuracy = round((total_num - outlier_num) / total_num * 100, 2) if total_num > 0 else np.nan
 
     with open(save_path + '/logical_accuracy_total.txt', 'w', encoding = 'utf-8') as file :
         file.write(f'Logical Accuracy (%) = {logical_accuracy}\n')
@@ -687,11 +731,4 @@ if __name__ == '__main__' :
         file.write(f'Outlier Num = {outlier_num}\n')
 
     print('<SUCCESS>')
-
-
-
-
-
-
-
 
