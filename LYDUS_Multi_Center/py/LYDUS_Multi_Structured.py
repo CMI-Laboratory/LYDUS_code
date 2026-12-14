@@ -6,10 +6,10 @@ import re
 import random
 import argparse
 import yaml
-from scipy.stats import ks_2samp, wasserstein_distance
-from scipy.stats import shapiro, skew, kurtosis
-import numpy as np
+from scipy.stats import wasserstein_distance
+from scipy.stats import skew, kurtosis
 from diptest import diptest
+from lydus_llm_utils import chat_params, responses_params, strip_code_fence
 
 ### Structured 01 - Variable Name Consistency
 
@@ -54,11 +54,14 @@ def build_pair_mapping_with_llm(client, model, A_list, B_list):
   5. Be conservative and avoid weak semantic matches.
   6. If no match exists, do not include it.
   7. Be conservative (avoid false matches).
+  8. Each variable is written as "table - variable". Match on the meaning of the variable;
+     the table name is context only (tables may be named differently at each hospital).
+  9. Copy the names into the output exactly as given, including the table part.
 
   Output format:
   [
-    {{"A": "blood sugar", "B": "glucose", "score": 0.97}},
-    {{"A": "heart rate", "B": "hr", "score": 0.88}}
+    {{"A": "labevents - blood sugar", "B": "lab - glucose", "score": 0.97}},
+    {{"A": "chartevents - heart rate", "B": "vitals - hr", "score": 0.88}}
   ]
 
   Hospital A variables:
@@ -71,6 +74,7 @@ def build_pair_mapping_with_llm(client, model, A_list, B_list):
   response = client.responses.create(
       model=model,
       input =[{"role": "user", "content": prompt}],
+      **responses_params(model),
   )
 
   return response.output_text
@@ -100,7 +104,9 @@ def run_llm_pair_matching(client, model, A_list, B_list, chunk_size=50):
       pairs = load_pairs(response)
       all_pairs.extend(pairs)
 
-  pair_df = pd.DataFrame(all_pairs)
+  # keep only well-formed pairs; no pairs -> empty frame with the expected columns (issue #20)
+  all_pairs = [p for p in all_pairs if isinstance(p, dict) and 'A' in p and 'B' in p]
+  pair_df = pd.DataFrame(all_pairs, columns = ['A', 'B', 'score'])
 
   if pair_df.empty:
       return pair_df
@@ -119,15 +125,18 @@ def run_llm_pair_matching(client, model, A_list, B_list, chunk_size=50):
 
 def build_result_dataframe(pair_df):
 
+  if pair_df is None or pair_df.empty or 'A' not in pair_df or 'B' not in pair_df:
+      return pd.DataFrame(columns = ['A_var_name', 'B_var_name', 'Is_hetero'])  # issue #20
+
   df = pair_df.copy()
 
   df['A_var_name'] = df['A']
   df['B_var_name'] = df['B']
 
-  df['Is_hetero'] = df.apply(
-      lambda row: row['A_var_name'] != row['B_var_name'],
-      axis=1
-  )
+  # names are 'table - variable'; variable name consistency compares the variable part only,
+  # since table names are free to differ between institutions
+  var_part = lambda s: s.astype(str).str.split(' - ', n = 1).str[-1].str.strip()
+  df['Is_hetero'] = var_part(df['A_var_name']) != var_part(df['B_var_name'])
 
   return df[['A_var_name', 'B_var_name', 'Is_hetero']]
 
@@ -198,7 +207,8 @@ def build_value_clusters_with_llm(client, model, variable_name, value_list):
       messages=[
           {"role": "system", "content": SYSTEM_CONTENT},
           {"role": "user", "content": prompt}
-      ]
+      ],
+      **chat_params(model),
   )
 
   return response.choices[0].message.content
@@ -222,6 +232,9 @@ def parse_cluster_output(text):
 
   return clusters
 
+MAX_CATEGORY_VALUES = 500       # 02: max distinct values (A + B) sent to the LLM for one variable pair
+MAX_CATEGORY_CHARS = 100_000    # 02: max total characters of those values
+
 def compute_surface_mismatch_from_pairs(df_A, df_B, pair_df, client, model):
 
   results = []
@@ -229,7 +242,7 @@ def compute_surface_mismatch_from_pairs(df_A, df_B, pair_df, client, model):
   for _, row in pair_df.iterrows(): 
       var_A = row['A_var_name']
       var_B = row['B_var_name']
-      variable_name = f'var_A{var_B}'
+      variable_name = f'{var_A} / {var_B}'  # was f'var_A{var_B}' (literal 'var_A' + B name)
 
       VA = df_A[df_A['Variable_name'].str.lower().str.strip() == var_A]['Value'] \
               .dropna().unique().tolist()
@@ -238,6 +251,12 @@ def compute_surface_mismatch_from_pairs(df_A, df_B, pair_df, client, model):
               .dropna().unique().tolist()
 
       union_values = list(set(VA + VB))
+
+      # a "categorical" variable with thousands of distinct values (free text or IDs flagged
+      # Is_categorical = 1) cannot be grouped by the LLM and can exceed the request size limit
+      if len(union_values) > MAX_CATEGORY_VALUES or sum(len(str(v)) for v in union_values) > MAX_CATEGORY_CHARS:
+          print(f'  [SKIP] {variable_name}: {len(union_values)} distinct values - too many to group as categories')
+          continue
 
       cluster_text = build_value_clusters_with_llm(client, model, variable_name, union_values)
       cluster_dict = parse_cluster_output(cluster_text)
@@ -282,7 +301,8 @@ def compute_surface_mismatch_from_pairs(df_A, df_B, pair_df, client, model):
           "cluster_detail": cluster_details
       })
 
-  return pd.DataFrame(results)
+  # fixed columns so an empty result (every pair skipped) still works downstream
+  return pd.DataFrame(results, columns = ['A_var_name', 'B_var_name', 'surface_match_rate', 'n_clusters', 'n_mismatch', 'cluster_detail'])
 
 ### Structured 03 - Categorical Variable Distribution Homogeneity
 
@@ -304,16 +324,6 @@ def js_divergence(p, q):
 
   return 0.5 * kl(p, m) + 0.5 * kl(q, m)
 
-def get_site_representative(values, site_values):
-
-  candidates = [v for v in values if v in site_values]
-
-  if not candidates:
-      return None
-
-  return max(set(candidates), key=candidates.count)
-
-
 def build_value_to_cluster_from_surface(cluster_detail):
 
   value_to_cluster = {}
@@ -326,17 +336,6 @@ def build_value_to_cluster_from_surface(cluster_detail):
               value_to_cluster[v] = c
 
   return value_to_cluster
-
-def build_cluster_labels(cluster_dict, VA, VB):
-
-  A_labels = {}
-  B_labels = {}
-
-  for c, values in cluster_dict.items():
-      A_labels[c] = get_site_representative(values, VA)
-      B_labels[c] = get_site_representative(values, VB)
-
-  return A_labels, B_labels
 
 def compute_categorical_distribution_heterogeneity(df_A, df_B, df_surface):
 
@@ -378,8 +377,8 @@ def compute_categorical_distribution_heterogeneity(df_A, df_B, df_surface):
             "A_dist": {},
             "B_dist": {},
             "js_divergence": np.nan
-        })
-        continue
+          })
+          continue
 
 
       common_categories = list(set(A_norm) & set(B_norm))
@@ -426,7 +425,8 @@ def compute_categorical_distribution_heterogeneity(df_A, df_B, df_surface):
           "js_divergence": jsd,
       })
 
-  return pd.DataFrame(results)
+  # fixed columns so an empty result still works downstream
+  return pd.DataFrame(results, columns = ['A_var_name', 'B_var_name', 'A_dist', 'B_dist', 'js_divergence'])
 
 ### Structured 04 - Continuous Variable Distribution Homogeneity
 
@@ -472,6 +472,10 @@ def compute_wd(a, b):
   return np.nan
 
 def normalize_wd(row):
+  # one side empty -> distance undefined, not 0 (= perfectly homogeneous) (issue #5)
+  if pd.isna(row['wasserstein_dist']):
+      return np.nan
+
   vals = []
 
   if isinstance(row['A_values'], list):
@@ -800,14 +804,16 @@ Sample Values:
         input=[{
             "role": "user",
             "content": prompt
-        }]
+        }],
+        **responses_params(model),
     )
 
-    text = response.output_text.strip()
+    text = strip_code_fence(response.output_text)
 
     try:
 
-        parsed = json.loads(text)
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        parsed = json.loads(match.group(0) if match else text)
 
         return {
             "semantic_type": parsed.get(
@@ -977,6 +983,9 @@ def compute_medical_code_consistency(
 
         rows = []
 
+        if df.empty or "Semantic_Type" not in df:  # no medical_code variables (issue #19)
+            return pd.DataFrame(columns = ["Semantic_Type", f"{prefix}_code_system"])
+
         for semantic_type, subdf in (
             df.groupby("Semantic_Type")
         ):
@@ -1117,10 +1126,12 @@ if __name__ == '__main__' :
   with open(args.config, 'r', encoding = 'utf-8') as file :
     config = yaml.safe_load(file)
 
+
+  # keep_default_na=False: only empty cells are missing; text answers such as 'None'/'NA' stay values (issue #18)
   quiq_a_path = config.get('quiq_a_path')
-  quiq_a = pd.read_csv(quiq_a_path, low_memory = False)
+  quiq_a = pd.read_csv(quiq_a_path, low_memory = False, keep_default_na = False, na_values = [''])
   quiq_b_path = config.get('quiq_b_path')
-  quiq_b = pd.read_csv(quiq_b_path, low_memory = False)
+  quiq_b = pd.read_csv(quiq_b_path, low_memory = False, keep_default_na = False, na_values = [''])
   via_a_path = config.get('via_a_path')
   via_a = pd.read_csv(via_a_path, low_memory = False)
   via_b_path = config.get('via_b_path')
@@ -1129,6 +1140,15 @@ if __name__ == '__main__' :
   api_key = config.get('api_key')
   client = openai.OpenAI(api_key=api_key)
   save_path = config.get('save_path')
+
+  # 07 matches variables to VIA by (Original_table_name, Variable_name), so take its rows first
+  df_A_medical_code = quiq_a.loc[quiq_a['Mapping_info_1'] == 'medical_code'].copy()
+  df_B_medical_code = quiq_b.loc[quiq_b['Mapping_info_1'] == 'medical_code'].copy()
+
+  # 01-06: identify variables by (table, variable) as 'table - variable', so same-named variables in
+  # different tables are not pooled and the results show the table (issue #6)
+  for _df in (quiq_a, quiq_b):
+    _df['Variable_name'] = _df['Original_table_name'].astype(str) + ' - ' + _df['Variable_name'].astype(str)
 
   print('Structured 01 - Variable Name Consistency')
   df_A_categorical = quiq_a.loc[quiq_a['Is_categorical'] == 1].copy()
@@ -1183,23 +1203,30 @@ if __name__ == '__main__' :
     merged_dist = compute_continuous_variable_distribution_homogeniety(df_A_continuous, df_B_continuous, pair_df_continuous)
     continuous_variable_distribution_mean = merged_dist['wd_normalized'].mean()
     continuous_variable_distribution_std = merged_dist['wd_normalized'].std()
+    continuous_variable_distribution_median = merged_dist['wd_normalized'].median()
     merged_dist.reset_index(drop = True).to_csv(save_path  + '/04_Continuous_variable_distribution_homogeniety.csv', index = False)
     print(f'mean: {continuous_variable_distribution_mean:.3f}\n')
     print(f'std: {continuous_variable_distribution_std:.3f}\n')
-  
+    print(f'median: {continuous_variable_distribution_median:.3f}\n')
+
     print('Structured 05 - Continuous Variable Distribution Shape Consistency')
     merged_dist_2 = compute_continuous_variable_distribution_shape_consistency(df_A_continuous, df_B_continuous, pair_df_continuous)
     continuous_variable_distribution_shape_mean = merged_dist_2['shape_distance'].mean()
     continuous_variable_distribution_shape_std = merged_dist_2['shape_distance'].std()
+    # shape_distance is unbounded (kurtosis of long-tailed variables) -> also report the median (issue #7)
+    continuous_variable_distribution_shape_median = merged_dist_2['shape_distance'].median()
     merged_dist_2.reset_index(drop = True).to_csv(save_path + '/05_Continuous_variable_distribution_shape_consistency.csv', index = False)
     print(f'mean: {continuous_variable_distribution_shape_mean:.3f}\n')
     print(f'std: {continuous_variable_distribution_shape_std:.3f}\n')
+    print(f'median: {continuous_variable_distribution_shape_median:.3f}\n')
 
     with open(save_path + '/LYDUS_multi_structured_total_results.txt', 'a', encoding = 'utf-8') as file :
       file.write(f'04 Continuous Variable Distribution Homogeneity - mean = {continuous_variable_distribution_mean:.2f}\n')
       file.write(f'04 Continuous Variable Distribution Homogeneity - std = {continuous_variable_distribution_std:.2f}\n')
+      file.write(f'04 Continuous Variable Distribution Homogeneity - median = {continuous_variable_distribution_median:.2f}\n')
       file.write(f'05 Continuous Variable Distribution Shape Consistency - mean = {continuous_variable_distribution_shape_mean:.2f}\n')
       file.write(f'05 Continuous Variable Distribution Shape Consistency - std = {continuous_variable_distribution_shape_std:.2f}\n')
+      file.write(f'05 Continuous Variable Distribution Shape Consistency - median = {continuous_variable_distribution_shape_median:.2f}\n')
 
   if pair_df_unit.empty:
     pass
@@ -1213,10 +1240,10 @@ if __name__ == '__main__' :
     with open(save_path + '/LYDUS_multi_structured_total_results.txt', 'a', encoding = 'utf-8') as file :
           file.write(f'06 Measurement Unit Consistency (%) = {measurement_unit_consistency:.2f}\n')
 
-  df_A_medical_code = quiq_a.loc[quiq_a['Mapping_info_1'] == 'medical_code'].copy()
-  df_B_medical_code = quiq_b.loc[quiq_b['Mapping_info_1'] == 'medical_code'].copy()
   if df_A_medical_code.empty or df_B_medical_code.empty:
-    pass
+    print('Structured 07 - Medical Code Consistency : skipped (no medical_code rows in one or both centers)\n')
+    with open(save_path + '/LYDUS_multi_structured_total_results.txt', 'a', encoding = 'utf-8') as file :
+      file.write('07 Medical Code Consistency (%) = not computed (no medical_code rows)\n')
   else:
     print('Structured 07 - Medical Code Consistency')
     variable_summary_df, consistency_df = run_pipeline_medical_code(df_A_medical_code, df_B_medical_code, via_a, via_b, client, model_ver, sample_n=50)
@@ -1226,6 +1253,6 @@ if __name__ == '__main__' :
     print(f'{medical_code_consistency:.3f}\n')
 
     with open(save_path + '/LYDUS_multi_structured_total_results.txt', 'a', encoding = 'utf-8') as file :
-      file.write(f'07 Medical Code Consistency (%) = {medical_code_consistency:.2f}')
+      file.write(f'07 Medical Code Consistency (%) = {medical_code_consistency:.2f}\n')
 
   print('SUCCESS')
