@@ -3,9 +3,11 @@ import argparse
 import numpy as np
 import pandas as pd
 import openai
+import re
+from lydus_llm_utils import chat_params, strip_code_fence
 import ast
 
-'''def _is_date_string(s):
+r'''def _is_date_string(s):
     date_patterns = [
         r'\d{4}-\d{2}-\d{2}',  # YYYY-MM-DD
         r'\d{2}/\d{2}/\d{4}',  # MM/DD/YYYY
@@ -20,17 +22,18 @@ def _validate_sequence(dataset, timepoint_pairs):
 
     for start, end in timepoint_pairs:
         print(f'\nCompare between \'{start}\' & \'{end}\'')
-        start_table, start_var = start.split(' - ')
-        end_table, end_var = end.split(' - ')
+        start_table, start_var = start.split(' - ', 1)  # variable names may contain ' - ' (issue #1)
+        end_table, end_var = end.split(' - ', 1)
         
         if not (start_table == end_table) : 
             print('FAIL - Accurate comparison is difficult between different tables.')
             continue
         
-        start_dates = dataset[dataset['Variable_name'] == start_var][['Patient_id', 'Primary_key', 'Original_table_name', 'Variable_name', 'Value']].dropna()
+        # select by table as well: same-named variables in other tables are not part of this pair (issue #6)
+        start_dates = dataset[(dataset['Original_table_name'] == start_table) & (dataset['Variable_name'] == start_var)][['Patient_id', 'Primary_key', 'Original_table_name', 'Variable_name', 'Value']].dropna()
         start_dates = start_dates.rename(columns = {'Variable_name' : 'Start_var', 'Value' : 'Start_date'})
         
-        end_dates = dataset[dataset['Variable_name'] == end_var][['Patient_id', 'Primary_key', 'Original_table_name', 'Variable_name', 'Value']].dropna()
+        end_dates = dataset[(dataset['Original_table_name'] == end_table) & (dataset['Variable_name'] == end_var)][['Patient_id', 'Primary_key', 'Original_table_name', 'Variable_name', 'Value']].dropna()
         end_dates = end_dates.rename(columns = {'Variable_name' : 'End_var', 'Value' : 'End_date'})
         
         df_merged = pd.merge(start_dates, end_dates, on = ['Patient_id', 'Original_table_name', 'Primary_key'])
@@ -98,16 +101,16 @@ Output Format: timepoint_pairs = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": unique_variables_string}
         ],
-        temperature = 0,
-        max_tokens = 1200,
-        top_p = 1,
-        frequency_penalty = 0,
-        presence_penalty = 0
+        **chat_params(model, temperature = 0, top_p = 1, frequency_penalty = 0, presence_penalty = 0)
     )
 
     gpt_output = response.choices[0].message.content
     
-    timepoint_pairs = ast.literal_eval(gpt_output.split('=', 1)[1].strip())
+    # models may wrap the answer in a ```python block or omit 'timepoint_pairs =' (issue #2)
+    _txt = strip_code_fence(gpt_output)
+    _txt = _txt.split('=', 1)[1] if '=' in _txt else _txt
+    _m = re.search(r"\[.*\]", _txt, re.DOTALL)
+    timepoint_pairs = ast.literal_eval(_m.group(0) if _m else _txt.strip())
     
     print(f'\nIdentified Pairs : {timepoint_pairs}')
     
@@ -138,7 +141,7 @@ if __name__ == '__main__' :
         config = yaml.safe_load(file)
         
     quiq_path = config.get('quiq_path')
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
     model_ver = config.get('model_ver')
     api_key = config.get('api_key')
