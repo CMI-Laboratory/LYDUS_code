@@ -3,7 +3,7 @@ import argparse
 import re
 import string
 import pandas as pd
-from typing import List, Tuple, Dict
+from typing import Tuple, Dict
 from collections import Counter
 from nltk.tokenize import word_tokenize
 from nltk.tag import pos_tag
@@ -80,7 +80,7 @@ def get_vocabulary_diversity(quiq: pd.DataFrame, top_n: int) -> Tuple[float, Dic
     freq_df['Percentage'] = round(freq_df['Count'] / total_words * 100, 2)
     word_diversity = round(unique_word_count / total_count*100, 2) if total_count > 0 else 0
 
-    items, percentages = _counter_topn_items(total_count, total_counter, total_count)
+    items, percentages = _counter_topn_items(total_count, total_counter, top_n)  # only the top_n items are plotted
     item_vs_percentage = {label: percentages[i] for i, label in enumerate(items)}
 
     top_percentages = [5, 10, 20]
@@ -102,7 +102,7 @@ if __name__ == '__main__':
     save_path = config.get('save_path')
     top_n = config.get('top_n', 10)
 
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
 
     vocabulary_diversity, item_vs_percentage, coverage_scores, freq_df = get_vocabulary_diversity(
         quiq=quiq,
