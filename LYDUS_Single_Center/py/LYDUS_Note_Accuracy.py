@@ -5,9 +5,12 @@ import time
 import threading
 import pandas as pd
 import openai
+import re
+import json
+from lydus_llm_utils import chat_params, strip_code_fence
 import seaborn as sns
 from tqdm import tqdm
-from typing import Tuple, Union
+from typing import Tuple
 from matplotlib.axes import Axes
 import matplotlib.pyplot as plt
 
@@ -25,6 +28,32 @@ MAPPING_INFO_2 = {
     "SUR": "Surgery note",
     "EME": "Emergency note"
 }
+
+_FORMAT_ECHO = re.compile(r'yes\s*/\s*no\s*(\(\s*brief reason\s*\))?', re.IGNORECASE)
+
+
+def _clinical_answer_is_error(answer_text):
+    """True = error reported, False = no error, None = no answer found.
+    The answer is what follows the category label, e.g. ': No (none)', ': Yes (wrong side)', or
+    for an echoed JSON key ': Yes/No (Brief Reason)": "Type 2 DM; should be type 1"'."""
+    answer = _FORMAT_ECHO.sub('', answer_text).strip(' \t:"\'-,{}')
+    if not answer:
+        return None
+    return not answer.lower().startswith('no')
+
+
+def _parse_json_like(text):
+    """dict from an LLM answer that may be JSON, a Python literal, or wrapped in a ``` block."""
+    cleaned = strip_code_fence(text if isinstance(text, str) else '')
+    match = re.search(r'\{.*\}', cleaned, re.DOTALL)
+    cleaned = match.group(0) if match else cleaned
+    for parser in (json.loads, ast.literal_eval):
+        try:
+            return parser(cleaned)
+        except (ValueError, SyntaxError, TypeError):
+            continue
+    return None
+
 
 def draw_unstructured_accuracy_box_plot(ax:Axes, result_df:pd.DataFrame):
     ax.clear()
@@ -85,7 +114,7 @@ def _run_clinical(quiq: pd.DataFrame, openai_client: openai.OpenAI, model: str) 
                     {"role": "system", "content": system_content},
                     {"role": "user", "content": report}
                 ],
-                temperature=0
+                **chat_params(model)
             )
             results[0] = response.choices[0].message.content
         except Exception as e:
@@ -130,8 +159,14 @@ def _run_clinical(quiq: pd.DataFrame, openai_client: openai.OpenAI, model: str) 
             for line in lines:
                 for col in columns_to_check:
                     if col in line:
+                        # judge only the answer after the label: models often echo the format
+                        # "<label>: Yes/No (Brief Reason)" as a JSON key, and the old `'No' in line`
+                        # then counted every line as "no error"
+                        is_error = _clinical_answer_is_error(line.split(col, 1)[1])
+                        if is_error is None:
+                            continue
                         total_count += 1
-                        if 'No' in line:
+                        if not is_error:
                             no_error_count += 1
             if total_count == 0:
                 return None
@@ -172,7 +207,7 @@ def _run_radiology(quiq: pd.DataFrame, openai_client: openai.OpenAI, model: str)
                     {"role": "system", "content": system_content},
                     {"role": "user", "content": report}
                 ],
-                temperature=0
+                **chat_params(model)
             )
             results[0] = response.choices[0].message.content
         except Exception as e:
@@ -209,13 +244,12 @@ def _run_radiology(quiq: pd.DataFrame, openai_client: openai.OpenAI, model: str)
     process_rows(value_col='Value', result_col='Accuracy_radiology')
 
     def check_error1(row):
-        try:
-            row_dict = ast.literal_eval(row)
-            if 'error 1' in row_dict:
-                return 0 if row_dict['error 1'].lower() != 'no error' else 100
-            return None
-        except (ValueError, SyntaxError):
-            return None
+        row_dict = _parse_json_like(row)
+        if isinstance(row_dict, dict) and 'error 1' in row_dict:
+            answer = str(row_dict['error 1']).strip().strip('.').lower()
+            # 'no error', 'No error.', 'no errors', 'none' -> no error
+            return 100 if (answer.startswith('no error') or answer in ('none', 'n/a')) else 0
+        return None
 
     if 'Accuracy_radiology' not in df.columns:
         df.insert(len(df.columns), 'Accuracy_radiology', None)
@@ -272,7 +306,7 @@ if __name__ == '__main__':
     model_ver = config.get('model_ver')
     api_key = config.get('api_key')
 
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
 
     df_clinical, df_radiology, result_df, summary_df = get_unstructured_accuracy(
         quiq=quiq,
