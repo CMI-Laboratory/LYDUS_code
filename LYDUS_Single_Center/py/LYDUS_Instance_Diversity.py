@@ -1,29 +1,23 @@
 import yaml
 import argparse
 import pandas as pd
-from math import log
-from collections import Counter
 
 def _calculation(instance_values):
+    # instance_values: number of records per instance (patient) for one class value
     filtered_values = [value for value in instance_values if pd.notnull(value) and value != 0]
-    if not filtered_values:
-        return None, None, None, Counter()  # Avoid division by zero
-    
+    k = len(filtered_values)
     total_num = sum(filtered_values)
-    if total_num == 0:
-        return 0, 0, 0, Counter()  # Handling divide by zero
-    
-    instance_counter = Counter(filtered_values)
-    
-    probabilities = [count / total_num for _, count in instance_counter.items()]
-    shannon_diversity = -sum(prob * log(prob) for prob in probabilities if prob > 0)
-    simpson_diversity = sum(prob**2 for prob in probabilities)
-    instance_diversity = len(filtered_values) / total_num
-    simpson_diversity_score = 1.0 if instance_diversity==1 else (1 - simpson_diversity)
 
-    instance_diversity = round(instance_diversity * 100, 2)
-    simpson_diversity_score = round(simpson_diversity_score * 100, 2)
-    return instance_diversity, shannon_diversity, simpson_diversity_score, instance_counter
+    # Instance diversity = normalized Gini-Simpson: (1 - sum p_i^2) / (1 - 1/K)
+    #   p_i = records of patient i / total records, K = number of patients
+    #   -> how evenly the records are spread over patients, 0-100 regardless of K;
+    #      a single patient has no evenness to measure -> NaN, excluded from the weighted average
+    if k <= 1 :
+        return float('nan'), k, total_num
+    simpson_diversity = sum((count / total_num)**2 for count in filtered_values)
+    instance_diversity = (1 - simpson_diversity) / (1 - 1 / k)
+
+    return round(instance_diversity * 100, 2), k, total_num
 
 def _calculate_class_instance_counts(class_values, instance_values):
     df = pd.DataFrame({"Class": class_values, "Instance": instance_values})
@@ -31,33 +25,33 @@ def _calculate_class_instance_counts(class_values, instance_values):
     class_counts = df.groupby("Class").size().reset_index(name="Total_Count")
     
     weighted_instance_diversities = []
-    weighted_simpson_diversities = []
-    total_items = len(class_values)
+    evaluated_items = 0  # records of values with 2+ patients (single-patient values are excluded from the average)
 
     results_data = []
-    
+
     for _, row in class_counts.iterrows():
         class_value = row["Class"]
         total_count = row["Total_Count"]
-        instance_diversity, shannon_diversity, simpson_diversity_score, instance_counter = _calculation(
+        instance_diversity, patient_num, _ = _calculation(
             class_instance_counts[class_instance_counts["Class"] == class_value]["Instance_Count"]
         )
         results_data.append({
             'Original_table_name': class_value[0],
             'Variable_name': class_value[1],
             'Value' : class_value[2],
-            'Instance Diversity (%)': instance_diversity,
-            'Gini-Simpson Index (%)': simpson_diversity_score
+            'Total Number of Data': total_count,
+            'Number of Patients': patient_num,
+            'Instance Diversity (%)': instance_diversity
         })
-        weighted_instance_diversities.append(instance_diversity * total_count)
-        weighted_simpson_diversities.append(simpson_diversity_score * total_count)
-        
-    results_df = pd.DataFrame(results_data)
-    
-    weighted_avg_instance_diversity = round(sum(weighted_instance_diversities) / total_items, 2)
-    weighted_avg_simpson_diversity = round(sum(weighted_simpson_diversities) / total_items, 2)
+        if pd.notna(instance_diversity) :
+            weighted_instance_diversities.append(instance_diversity * total_count)
+            evaluated_items += total_count
 
-    return results_df, weighted_avg_instance_diversity, weighted_avg_simpson_diversity
+    results_df = pd.DataFrame(results_data)
+
+    weighted_avg_instance_diversity = round(sum(weighted_instance_diversities) / evaluated_items, 2) if evaluated_items else float('nan')
+
+    return results_df, weighted_avg_instance_diversity
     
 def get_instance_diversity(quiq:pd.DataFrame):
 
@@ -69,8 +63,8 @@ def get_instance_diversity(quiq:pd.DataFrame):
      
     df0 = df[df['Mapping_info_1'].str.contains('event', case = False, na = False)]
     df1 = df[df['Mapping_info_1'].str.contains('diagnosis', case = False, na = False)]
-    df2 = df[df['Mapping_info_1'].str.contains('prescription', case = False, na = False) & df['Mapping_info_2'].str.contains('drug', case = False, na = False)]
-    df3 = df[df['Mapping_info_1'].str.contains('procedure', case = False, na = False)]
+    df2 = df[df['Mapping_info_1'].str.contains('prescription', case = False, na = False) & df['Mapping_info_2'].str.contains('prescription_name', case = False, na = False)]  # drug names only (prescription_info excluded)
+    df3 = df[df['Mapping_info_1'].str.contains('procedure', case = False, na = False) & ~df['Mapping_info_2'].str.contains('procedure_info', case = False, na = False)]  # procedure names only: Mapping_info_2 'procedure_info' (quantity, performed flag ...) excluded, like prescription_info
     df = pd.concat([df0, df1, df2, df3], axis = 0)
     
     df = df[df['Is_categorical'] == 1]
@@ -82,10 +76,9 @@ def get_instance_diversity(quiq:pd.DataFrame):
     class_values = df_filtered['ClassKey']
     instance_values = df_filtered['Patient_id']
 
-    results_df, weighted_avg_instance_diversity, weighted_avg_simpson_diversity = _calculate_class_instance_counts(class_values, instance_values)
+    results_df, weighted_avg_instance_diversity = _calculate_class_instance_counts(class_values, instance_values)
 
-    
-    return results_df, weighted_avg_instance_diversity, weighted_avg_simpson_diversity        
+    return results_df, weighted_avg_instance_diversity
 
 if __name__ == '__main__' :
     print('<LYDUS - Instance Diversity>\n')
@@ -98,14 +91,16 @@ if __name__ == '__main__' :
         config = yaml.safe_load(file)
         
     quiq_path = config.get('quiq_path')
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
     
-    df_results, weighted_avg_instance_diversity, weighted_avg_simpson_diversity = get_instance_diversity(quiq)
+    df_results, weighted_avg_instance_diversity = get_instance_diversity(quiq)
 
     with open(save_path + '/instance_diversity_total.txt', 'w', encoding = 'utf-8') as file :
-        file.write(f'Weighted Instance Diveristy (%) = {weighted_avg_instance_diversity}\n')
-        file.write(f'Weighted Gini-Simpson Index (%) = {weighted_avg_simpson_diversity}\n')
+        file.write(f'Weighted Instance Diversity (%) = {weighted_avg_instance_diversity}\n')
+        n_excluded = int(df_results['Instance Diversity (%)'].isna().sum())
+        file.write(f'Evaluated Values = {len(df_results) - n_excluded}\n')
+        file.write(f'Excluded Single-Patient Values = {n_excluded}\n')
     
     df_results.to_csv(save_path + '/instance_diversity_summary.csv', index = False)
     
