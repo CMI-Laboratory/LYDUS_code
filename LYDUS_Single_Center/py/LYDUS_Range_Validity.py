@@ -52,7 +52,9 @@ def get_range_validity(quiq:pd.DataFrame) :
     df = df.dropna(subset = 'Value')
     df.reset_index(inplace=True,drop=True)
 
-    filtered_groups = df.groupby('Variable_name').filter(lambda x: len(x) > 1000)
+    # identify variables by (table, variable): same-named variables in different tables are separate
+    # distributions, and counting them per table would double count (issue #16)
+    filtered_groups = df.groupby(['Original_table_name', 'Variable_name']).filter(lambda x: len(x) > 1000)
 
     assert len(filtered_groups) > 0, 'FAIL : No variables with more than 1000 data items.'
 
@@ -82,7 +84,7 @@ def get_range_validity(quiq:pd.DataFrame) :
         tablename, labelname = names
         itemidname = itemlist[i]
 
-        dict_dynamic[itemidname] = df[df['Variable_name']==labelname]
+        dict_dynamic[itemidname] = df[(df['Original_table_name']==tablename) & (df['Variable_name']==labelname)]
         dict_dynamic[itemidname] = dict_dynamic[itemidname][columns_to_extract]
         dict_dynamic[itemidname].dropna(subset = ['Value'], inplace=True)
         dict_dynamic[itemidname].reset_index(inplace=True,drop=True)
@@ -153,9 +155,8 @@ if __name__ == '__main__' :
         config = yaml.safe_load(file)
         
     quiq_path = config.get('quiq_path')
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
-    top_n = config.get('top_n', 10)
     
     df_total_outlier, df_summary, label_vs_boxplot = get_range_validity(quiq)
 
@@ -179,10 +180,11 @@ if __name__ == '__main__' :
         fig = plt.figure()
         fig.set_size_inches(3, 6)
         draw_range_validity_box_plot_individual(fig, identifier_selected, label_vs_boxplot[identifier_selected])
-        table_name, variable_name = identifier_selected.split(' - ')
+        table_name, variable_name = identifier_selected.split(' - ', 1)  # variable names may contain ' - '
         table_name = re.sub(r'[\\/:*?"<>|]', ' ', table_name)
         variable_name = re.sub(r'[\\/:*?"<>|]', ' ', variable_name)
         fig.savefig(save_path + '/range_validity_boxplots' + f'/{idx}_{table_name}_{variable_name}.png')
+        plt.close(fig)
 
     
     print('\n<SUCCESS>')
