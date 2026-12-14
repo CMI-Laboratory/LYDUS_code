@@ -1,18 +1,7 @@
 import yaml
 import argparse
 import pandas as pd
-from matplotlib.axes import Axes ##??
-from math import log
 from collections import Counter
-
-def draw_diversity_box_plot(ax:Axes, results_df:pd.DataFrame):
-    ax.clear()
-    simpson_scores = results_df['Class_Simpson_diversity']
-    ax.boxplot(simpson_scores, vert=False)
-    ax.set_title('Simpson Diversity Boxplot')
-    ax.set_xlabel('Simpson Diversity Scores')
-    ax.set_yticklabels([])
-
 
 def _filter_categorical(df:pd.DataFrame) -> pd.DataFrame:
     
@@ -35,13 +24,14 @@ def _calculate_diversity(class_values:pd.Series):
     total_num = len(filtered_values)
     
     probabilities = [count / total_num for _, count in class_counter]
-    shannon_diversity = -sum(prob * log(prob) for prob in probabilities)
     simpson_diversity = sum(prob**2 for prob in probabilities)
-    class_diversity = class_num / total_num
+
+    # normalized Gini-Simpson: (1 - sum p^2) / (1 - 1/K), K = number of classes
+    # -> evenness on a 0-1 scale regardless of how many classes a variable has;
+    #    a single class has no evenness to measure -> NaN, excluded from the weighted average
+    simpson_diversity_score = float('nan') if class_num <= 1 else (1 - simpson_diversity) / (1 - 1 / class_num)
     
-    simpson_diversity_score = 1 if class_diversity == 1 else (1 - simpson_diversity)
-    
-    return class_diversity, shannon_diversity,simpson_diversity_score, class_counter, class_num, total_num
+    return simpson_diversity_score, class_counter, class_num, total_num
 
 
 
@@ -51,19 +41,19 @@ def _calculate_and_plot_diversity(df:pd.DataFrame) :
     dict_variable_counts = {}
     
     df_grouped_idx = df.groupby(['Original_table_name', 'Variable_name']).count().sort_values(by = 'Value', ascending = False).index
+    df['identifier'] = df['Original_table_name'] + ' - ' + df['Variable_name']
 
     for idx in df_grouped_idx :
         table_name = idx[0]
         variable_name = idx[1]
 
-        df['identifier'] = df['Original_table_name'] + ' - ' + df['Variable_name']
         current_identifier = f'{table_name} - {variable_name}'
         print(current_identifier)
         
         filtered_df = df[df['identifier'] == current_identifier]
 
         class_values = filtered_df['Value'] 
-        class_diversity, shannon_diversity, simpson_diversity_score, class_counter, class_num, total_num = _calculate_diversity(class_values)
+        simpson_diversity_score, class_counter, class_num, total_num = _calculate_diversity(class_values)
         
         diversity_results.append({
             'Original_table_name': filtered_df['Original_table_name'].unique()[0],
@@ -104,19 +94,22 @@ if __name__ == '__main__' :
         config = yaml.safe_load(file)
         
     quiq_path = config.get('quiq_path')
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
     
     df_summary, dict_variable_counts = get_class_diversity(quiq)
 
-    total_num = df_summary['Total Number of Data'].sum()
-    class_diversity_mul_num = (df_summary['Total Number of Data'] * df_summary['Class_diversity (%)']).sum()
+    df_evaluated = df_summary.dropna(subset = ['Class_diversity (%)'])  # single-class variables excluded
+    total_num = df_evaluated['Total Number of Data'].sum()
+    class_diversity_mul_num = (df_evaluated['Total Number of Data'] * df_evaluated['Class_diversity (%)']).sum()
 
     weighted_class_diversity = class_diversity_mul_num / total_num
     weighted_class_diversity = round(weighted_class_diversity, 2)
 
     with open(save_path + '/class_diversity_total.txt', 'w', encoding = 'utf-8') as file :
         file.write(f'Weighted Class Diversity (%) = {weighted_class_diversity}\n')
+        file.write(f'Evaluated Variables = {len(df_evaluated)}\n')
+        file.write(f'Excluded Single-Class Variables = {len(df_summary) - len(df_evaluated)}\n')
     
     df_summary.to_csv(save_path + '/class_diversity_summary.csv', index = False)
 
