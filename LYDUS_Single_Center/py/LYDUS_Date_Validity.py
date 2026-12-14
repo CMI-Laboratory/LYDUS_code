@@ -3,6 +3,7 @@ import argparse
 import datetime
 import pandas as pd
 import openai
+from lydus_llm_utils import chat_params
 from dateutil.parser import parse
 from tqdm import tqdm
 import gc
@@ -14,15 +15,14 @@ Please answer with 'yes' or 'no'.
 No other answer than 'yes' or 'no'.
 """
 
-def _gpt_chat(client, model, user_content, temperature=0, max_tokens=1000, n=1):
+def _gpt_chat(client, model, user_content, temperature=0, n=1):
     response = client.chat.completions.create(
         model=model,
         messages=[
             {"role": "system", "content": SYSTEM_CONTENT},
             {"role": "user", "content": user_content}
         ],
-        temperature=temperature,
-        max_tokens=max_tokens,
+        **chat_params(model, temperature=temperature),
         n=n
     )
     return [choice.message.content for choice in response.choices]
@@ -83,7 +83,8 @@ def _validate_date_entry(date_string, client, model):
         print('gpt')
         user_content = f"date : {date_string}"
         try:
-            result = _gpt_chat(client, model, user_content)
+            # result is a list of strings: normalize 'No.' / 'Yes' etc. before comparing (issue #3)
+            result = [(r or '').strip().strip('.').lower() for r in _gpt_chat(client, model, user_content)]
             if "no" in result:
                 return False
             elif 'yes' in result:
@@ -154,7 +155,7 @@ if __name__ == '__main__' :
         config = yaml.safe_load(file)
         
     quiq_path = config.get('quiq_path')
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
     model_ver = config.get('model_ver')
     api_key = config.get('api_key')
