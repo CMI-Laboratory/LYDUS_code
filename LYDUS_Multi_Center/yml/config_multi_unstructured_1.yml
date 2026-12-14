@@ -1,5 +1,5 @@
-quiq_a_path: /path/to/your/quiq_a.csv     
-quiq_b_path: /path/to/your/quiq_b.csv     
-save_path: /path/to/save/results          
+quiq_a_path: /path/to/your/quiq_a.csv     # site A (results label it A)
+quiq_b_path: /path/to/your/quiq_b.csv     # site B (results label it B)
+save_path: /path/to/save/results          # Note_style_discriminability.csv is written here
 sample: 500                               # max notes sampled per site and note type
-min_n: 30                           
+min_n: 30                                 # min notes per site and note type to be compared
