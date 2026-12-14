@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 from decimal import Decimal, InvalidOperation
 
 def draw_histogram (save_path, idx, identifier, hist_values) :
-    table_name, variable_name = identifier.split(' - ')
+    table_name, variable_name = identifier.split(' - ', 1)  # variable names may contain ' - '
     plt.title(identifier)
     plt.hist(hist_values)
     table_name = re.sub(r'[\\/:*?"<>|]', ' ', table_name)
@@ -40,7 +40,7 @@ def _round_at_3(x):
 def _multiply_by(x, a):
     return x * (Decimal(10) ** a)
 
-def safe_decmial(v):
+def safe_decimal(v):
     if pd.isna(v):
         return np.nan
 
@@ -63,7 +63,8 @@ def get_preciseness(quiq:pd.DataFrame):
 
     assert len(df) > 0, 'No numeric values.'
 
-    filtered_groups = df.groupby('Variable_name').filter(lambda x: len(x) > 1000)
+    # same unit as the per-variable loop below: (table, variable), not name alone (issue #6)
+    filtered_groups = df.groupby(['Original_table_name', 'Variable_name']).filter(lambda x: len(x) > 1000)
 
     assert len(filtered_groups) > 0, 'FAIL : No variables with more than 1000 data items.'
 
@@ -140,7 +141,7 @@ if __name__ == '__main__' :
         config = yaml.safe_load(file)
         
     quiq_path = config.get('quiq_path')
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
     
     df_summary, histogram_values = get_preciseness(quiq)
