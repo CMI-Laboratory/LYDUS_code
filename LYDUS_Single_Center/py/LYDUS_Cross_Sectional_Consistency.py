@@ -2,6 +2,7 @@ import yaml
 import argparse
 import pandas as pd
 import openai
+from lydus_llm_utils import chat_params
 import re
 
 SYSTEM_CONTENT = f"""
@@ -70,7 +71,7 @@ def _filter_dataframe(df):
     return df_filtered
 
 
-def _llm_chat(client, model, variable_name, description, user_content, temperature=0, max_tokens=1000, n=1):
+def _llm_chat(client, model, variable_name, description, user_content, temperature=0, n=1):
     try:
         response = client.chat.completions.create(
             model=model,
@@ -82,8 +83,7 @@ def _llm_chat(client, model, variable_name, description, user_content, temperatu
                  Values:{user_content}
                  """}
             ],
-            temperature=temperature,
-            max_tokens=max_tokens,
+            **chat_params(model, temperature=temperature),
             n=n
         )
         
@@ -218,8 +218,7 @@ def get_cross_sectional_consistency(
     count_vars = 0
     consistency_results = []
     consistency_detail = {}
-    consistency_values = []
-    
+
     target_df['identifier'] = target_df['Original_table_name'] + ' - ' + target_df['Variable_name']
     via['identifier'] = via['Original_table_name'] + ' - ' + via['Variable_name']
     
@@ -263,12 +262,8 @@ def get_cross_sectional_consistency(
         total_consistency += consistency_value
         count_vars += 1
 
-    if count_vars > 0:
-        average_consistency = (total_consistency / count_vars)
-        summary = f'Total average consistency: {(average_consistency)}\n'          
-    else:
-        no_vars_msg = 'No variables to calculate.\n'
-        print(no_vars_msg)
+    assert count_vars > 0, 'FAIL : No variables to calculate.'
+    average_consistency = total_consistency / count_vars
 
 
     consistency_results_df = pd.DataFrame(consistency_results)
@@ -287,7 +282,7 @@ if __name__ == '__main__' :
         config = yaml.safe_load(file)
         
     quiq_path = config.get('quiq_path')
-    quiq = pd.read_csv(quiq_path)
+    quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     via_path = config.get('via_path')
     via = pd.read_csv(via_path)
     save_path = config.get('save_path')
