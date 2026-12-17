@@ -1,3 +1,4 @@
+import os
 import yaml
 import argparse
 import gc
@@ -129,6 +130,7 @@ if __name__ == '__main__' :
     quiq_path = config.get('quiq_path')
     quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
+    os.makedirs(save_path, exist_ok = True)
     
     df_results = get_structured_fidelity(quiq)
 
