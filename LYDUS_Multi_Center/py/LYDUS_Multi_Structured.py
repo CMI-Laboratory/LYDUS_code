@@ -1,3 +1,4 @@
+import os
 import pandas as pd
 import numpy as np
 import openai
@@ -289,7 +290,7 @@ def compute_surface_mismatch_from_pairs(df_A, df_B, pair_df, client, model):
 
       surface_match_rate = (
           1 - (mismatch_count / total_clusters)
-          if total_clusters > 0 else 0
+          if total_clusters > 0 else np.nan  # no cluster (LLM output empty / unparsable): not evaluated, excluded from the mean
       )
 
       results.append({
@@ -492,7 +493,7 @@ def normalize_wd(row):
 
   return row['wasserstein_dist'] / std
 
-def compute_continuous_variable_distribution_homogeniety(df_A, df_B, pair_df):
+def compute_continuous_variable_distribution_homogeneity(df_A, df_B, pair_df):
   quiq_a_ = df_A.copy()
   quiq_b_ = df_B.copy()
 
@@ -1140,6 +1141,7 @@ if __name__ == '__main__' :
   api_key = config.get('api_key')
   client = openai.OpenAI(api_key=api_key)
   save_path = config.get('save_path')
+  os.makedirs(save_path, exist_ok = True)
 
   # 07 matches variables to VIA by (Original_table_name, Variable_name), so take its rows first
   df_A_medical_code = quiq_a.loc[quiq_a['Mapping_info_1'] == 'medical_code'].copy()
@@ -1200,11 +1202,11 @@ if __name__ == '__main__' :
     pass
   else:
     print('Structured 04 - Continuous Variable Distribution Homogeneity')
-    merged_dist = compute_continuous_variable_distribution_homogeniety(df_A_continuous, df_B_continuous, pair_df_continuous)
+    merged_dist = compute_continuous_variable_distribution_homogeneity(df_A_continuous, df_B_continuous, pair_df_continuous)
     continuous_variable_distribution_mean = merged_dist['wd_normalized'].mean()
     continuous_variable_distribution_std = merged_dist['wd_normalized'].std()
     continuous_variable_distribution_median = merged_dist['wd_normalized'].median()
-    merged_dist.reset_index(drop = True).to_csv(save_path  + '/04_Continuous_variable_distribution_homogeniety.csv', index = False)
+    merged_dist.reset_index(drop = True).to_csv(save_path  + '/04_Continuous_variable_distribution_homogeneity.csv', index = False)
     print(f'mean: {continuous_variable_distribution_mean:.3f}\n')
     print(f'std: {continuous_variable_distribution_std:.3f}\n')
     print(f'median: {continuous_variable_distribution_median:.3f}\n')
