@@ -1,3 +1,4 @@
+import os
 import gc
 import yaml
 import argparse
@@ -222,6 +223,7 @@ if __name__  == '__main__' :
     via_path = config.get('via_path')
     via = pd.read_csv(via_path)
     save_path = config.get('save_path')
+    os.makedirs(save_path, exist_ok = True)
     model_ver = config.get('model_ver')
     api_key = config.get('api_key')
     
