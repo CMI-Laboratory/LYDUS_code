@@ -1,3 +1,4 @@
+import os
 import gc
 import yaml
 import argparse
@@ -296,6 +297,7 @@ if __name__ == '__main__' :
     quiq_path = config.get('quiq_path')
     quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
+    os.makedirs(save_path, exist_ok = True)
     RANDOM_STATE = config.get('random_state', RANDOM_STATE)
     
     dict_total_results, df_summary = get_time_series_consistency(save_path, quiq)
