@@ -1,3 +1,4 @@
+import os
 import yaml
 import argparse
 import pandas as pd
@@ -8,7 +9,7 @@ import re
 SYSTEM_CONTENT = f"""
     Goal: To check whether terms that represent the **same real-world meaning** are expressed consistently across the dataset.
     You must classify them based on their true meaning, not just their linguistic similarity.
-     - If terms do not have exactly the same meaning, they do not need to be grouped. They SHOULD be left as SEPERATE GROUPS.
+     - If terms do not have exactly the same meaning, they do not need to be grouped. They SHOULD be left as SEPARATE GROUPS.
      - If all terms have different meanings, assign each term to its own group.
      - Especially for medical info, **DO NOT group similar-looking words unless they refer to the same real-world meaning.**
     
@@ -214,7 +215,8 @@ def get_cross_sectional_consistency(
     targets = target_df.groupby(['Original_table_name', 'Variable_name']).count().index
     #target_vars = np.random.choice(target_vars, size=100, replace=False)
     
-    total_consistency = 0
+    total_consistency = 0   # sum of (variable consistency x number of values)
+    total_weight = 0        # sum of number of values of the evaluated variables
     count_vars = 0
     consistency_results = []
     consistency_detail = {}
@@ -245,9 +247,14 @@ def get_cross_sectional_consistency(
         if consistency_value is None:  
             continue
         
+        # weight = number of non-null values of the variable, so the dataset score is the
+        # data-count-weighted average (guideline formula, like the other LYDUS weighted metrics)
+        total_num = int(target_df.loc[target_df['identifier'] == current_identifier, 'Value'].notna().sum())
+
         consistency_results.append({
             'Original_table_name' : table_name,
             'Variable_name': TARGET_VARIABLE,
+            'Total_num': total_num,
             'Cross-sectional consistency (%)': round(consistency_value * 100, 2)
         })
         
@@ -259,11 +266,12 @@ def get_cross_sectional_consistency(
             line = f"{category_name}: {count} items - Includes: {items}"
             consistency_detail[current_identifier].append(line)
 
-        total_consistency += consistency_value
+        total_consistency += consistency_value * total_num
+        total_weight += total_num
         count_vars += 1
 
     assert count_vars > 0, 'FAIL : No variables to calculate.'
-    average_consistency = total_consistency / count_vars
+    average_consistency = total_consistency / total_weight   # weighted by number of values (was a simple mean over variables)
 
 
     consistency_results_df = pd.DataFrame(consistency_results)
@@ -286,13 +294,14 @@ if __name__ == '__main__' :
     via_path = config.get('via_path')
     via = pd.read_csv(via_path)
     save_path = config.get('save_path')
+    os.makedirs(save_path, exist_ok = True)
     model_ver = config.get('model_ver')
     api_key = config.get('api_key')
     
     average_consistency, consistency_results_df, consistency_detail = get_cross_sectional_consistency(quiq, via, model_ver, api_key)
 
     with open(save_path + '/cross_sectional_consistency_total.txt', 'w', encoding = 'utf-8') as file :
-        file.write(f'Average Cross Sectional Consistency (%) = {round(average_consistency * 100, 2)}\n')
+        file.write(f'Weighted Cross Sectional Consistency (%) = {round(average_consistency * 100, 2)}\n')
     
     consistency_results_df.to_csv(save_path + '/cross_sectional_consistency_summary.csv', index = False)
     
