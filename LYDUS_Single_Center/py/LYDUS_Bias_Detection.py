@@ -316,6 +316,7 @@ if __name__ == '__main__':
     quiq_path = config.get('quiq_path')
     via_path = config.get('via_path')
     save_path = config.get('save_path')
+    os.makedirs(save_path, exist_ok = True)
 
     quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     via = pd.read_csv(via_path)
