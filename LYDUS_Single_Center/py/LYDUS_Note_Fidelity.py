@@ -1,3 +1,4 @@
+import os
 import re
 import openai
 from lydus_llm_utils import chat_params
@@ -188,6 +189,7 @@ if __name__ == '__main__':
 
     quiq_path = config.get('quiq_path')
     save_path = config.get('save_path')
+    os.makedirs(save_path, exist_ok = True)
     model_ver = config.get('model_ver')
     api_key = config.get('api_key')
 
