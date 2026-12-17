@@ -157,6 +157,7 @@ if __name__ == '__main__' :
     quiq_path = config.get('quiq_path')
     quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     save_path = config.get('save_path')
+    os.makedirs(save_path, exist_ok = True)
     
     df_total_outlier, df_summary, label_vs_boxplot = get_range_validity(quiq)
 
