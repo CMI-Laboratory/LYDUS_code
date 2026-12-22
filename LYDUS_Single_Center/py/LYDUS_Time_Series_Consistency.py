@@ -249,7 +249,7 @@ def get_time_series_consistency (save_path, quiq) :
     print('CATEGORY: Procedure')
     df_procedure_quiq = quiq_df[quiq_df['Mapping_info_1'].str.contains('procedure', case = False, na = False)]
     df_procedure_quiq = df_procedure_quiq[df_procedure_quiq['Is_categorical'] == 1]  # issue #17
-    df_procedure_quiq = df_procedure_quiq[~df_procedure_quiq['Mapping_info_2'].str.contains('procedure_info', case = False, na = False)]  # procedure names only: Mapping_info_2 'procedure_info' (quantity, performed flag ...) excluded, like prescription_info
+    df_procedure_quiq = df_procedure_quiq[df['Mapping_info_2'].str.contains('procedure_name', case = False, na = False)]  # procedure names only: Mapping_info_2 'procedure_info' (quantity, performed flag ...) excluded, like prescription_info
     
     if len(df_procedure_quiq) == 0 :
         print('\nFAIL - Unable to calculate: No data related to procedure')
