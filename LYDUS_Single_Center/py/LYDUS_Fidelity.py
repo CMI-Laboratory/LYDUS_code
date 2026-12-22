@@ -93,7 +93,7 @@ def get_structured_fidelity(quiq:pd.DataFrame) -> pd.DataFrame:
     print('\nCategory : Procedure')
     df_procedure = df.loc[df['Mapping_info_1'].str.contains('procedure', case = False, na = False)]
     df_procedure = df_procedure[df_procedure['Is_categorical'] == 1] # 숫자값 포함 X
-    df_procedure = df_procedure[~df_procedure['Mapping_info_2'].str.contains('procedure_info', case = False, na = False)]  # procedure names only: Mapping_info_2 'procedure_info' (quantity, performed flag ...) excluded, like prescription_info
+    df_procedure = df_procedure[df['Mapping_info_2'].str.contains('procedure_name', case = False, na = False)]  # procedure names only: Mapping_info_2 'procedure_info' (quantity, performed flag ...) excluded, like prescription_info
     df_procedure = df_procedure.dropna(subset = ['Patient_id', 'Value'])
     
     if len(df_procedure) > 0 : 
