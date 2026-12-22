@@ -229,7 +229,7 @@ def get_logical_accuracy(quiq:pd.DataFrame,
     
     df_procedure_quiq = df_quiq[df_quiq['Mapping_info_1'].str.contains('procedure', case = False, na = False)] 
     df_procedure_quiq = df_procedure_quiq[df_procedure_quiq['Is_categorical'] == 1]
-    df_procedure_quiq = df_procedure_quiq[~df_procedure_quiq['Mapping_info_2'].str.contains('procedure_info', case = False, na = False)]  # procedure names only: Mapping_info_2 'procedure_info' (quantity, performed flag ...) excluded, like prescription_info
+    df_procedure_quiq = df_procedure_quiq[df['Mapping_info_2'].str.contains('procedure_name', case = False, na = False)]  # procedure names only: Mapping_info_2 'procedure_info' (quantity, performed flag ...) excluded, like prescription_info
     df_procedure_quiq = df_procedure_quiq.dropna(subset = ['Value', 'Event_date']) # na drop 
 
     df_others_quiq = pd.concat([df_diagnosis_quiq, df_prescription_quiq, df_procedure_quiq], axis = 0)
