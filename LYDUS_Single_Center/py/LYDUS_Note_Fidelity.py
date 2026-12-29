@@ -1,7 +1,6 @@
 import os
 import re
 import openai
-from lydus_llm_utils import chat_params
 import argparse
 import yaml
 import pandas as pd
@@ -10,6 +9,13 @@ import matplotlib.pyplot as plt
 from typing import Tuple
 from matplotlib.axes import Axes
 from tqdm import tqdm
+
+# gpt-4o / gpt-4.1 style models are called with temperature=0 (reproducible); reasoning models (gpt-5*, o1/o3/o4*)
+# reject temperature/top_p/penalties, so nothing is sent and their default reasoning effort is used
+def chat_params(model, temperature=0, **classic_only):
+    if re.match(r'(gpt-5|o\d)', str(model or '').strip(), re.IGNORECASE):
+        return {}
+    return {'temperature': temperature, **classic_only}
 
 MAPPING_INFO_2 = {
     "ACT": "CT abdomen",
