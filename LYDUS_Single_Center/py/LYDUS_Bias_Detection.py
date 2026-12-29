@@ -10,7 +10,7 @@ import contextlib
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from lydus_llm_utils import chat_params, strip_code_fence
+import re
 from LYDUS_Completeness import get_completeness
 from LYDUS_Date_Validity import get_date_validity
 from LYDUS_Classification import get_classification
@@ -28,6 +28,18 @@ from LYDUS_Instance_Diversity import get_instance_diversity
 from LYDUS_Vocabulary_Diversity import get_vocabulary_diversity
 from LYDUS_Sentence_Diversity import get_sentence_diversity
 from LYDUS_Logical_Accuracy import get_logical_accuracy
+
+# gpt-4o / gpt-4.1 style models are called with temperature=0 (reproducible); reasoning models (gpt-5*, o1/o3/o4*)
+# reject temperature/top_p/penalties, so nothing is sent and their default reasoning effort is used
+def chat_params(model, temperature=0, **classic_only):
+    if re.match(r'(gpt-5|o\d)', str(model or '').strip(), re.IGNORECASE):
+        return {}
+    return {'temperature': temperature, **classic_only}
+
+# remove ```lang ... ``` fences that models often wrap around structured answers
+def strip_code_fence(text):
+    text = re.sub(r'```[^\n]*\n', '', (text or '').strip())
+    return text.replace('```', '').strip()
 
 AGE_BINS = [0, 10, 20, 30, 40, 50, 60, 70, 80, np.inf]   # MIMIC shifts ages > 89 to ~300 years -> '80+'
 AGE_LABELS = ['0-9', '10-19', '20-29', '30-39', '40-49', '50-59', '60-69', '70-79', '80+']
@@ -316,7 +328,6 @@ if __name__ == '__main__':
     quiq_path = config.get('quiq_path')
     via_path = config.get('via_path')
     save_path = config.get('save_path')
-    os.makedirs(save_path, exist_ok = True)
 
     quiq = pd.read_csv(quiq_path, keep_default_na = False, na_values = [''])
     via = pd.read_csv(via_path)
