@@ -8,12 +8,23 @@ import pandas as pd
 import openai
 import re
 import json
-from lydus_llm_utils import chat_params, strip_code_fence
 import seaborn as sns
 from tqdm import tqdm
 from typing import Tuple
 from matplotlib.axes import Axes
 import matplotlib.pyplot as plt
+
+# gpt-4o / gpt-4.1 style models are called with temperature=0 (reproducible); reasoning models (gpt-5*, o1/o3/o4*)
+# reject temperature/top_p/penalties, so nothing is sent and their default reasoning effort is used
+def chat_params(model, temperature=0, **classic_only):
+    if re.match(r'(gpt-5|o\d)', str(model or '').strip(), re.IGNORECASE):
+        return {}
+    return {'temperature': temperature, **classic_only}
+
+# remove ```lang ... ``` fences that models often wrap around structured answers
+def strip_code_fence(text):
+    text = re.sub(r'```[^\n]*\n', '', (text or '').strip())
+    return text.replace('```', '').strip()
 
 MAPPING_INFO_2 = {
     "ACT": "CT abdomen",
