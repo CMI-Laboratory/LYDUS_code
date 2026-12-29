@@ -3,8 +3,14 @@ import yaml
 import argparse
 import pandas as pd
 import openai
-from lydus_llm_utils import chat_params
 import re
+
+# gpt-4o / gpt-4.1 style models are called with temperature=0 (reproducible); reasoning models (gpt-5*, o1/o3/o4*)
+# reject temperature/top_p/penalties, so nothing is sent and their default reasoning effort is used
+def chat_params(model, temperature=0, **classic_only):
+    if re.match(r'(gpt-5|o\d)', str(model or '').strip(), re.IGNORECASE):
+        return {}
+    return {'temperature': temperature, **classic_only}
 
 SYSTEM_CONTENT = f"""
     Goal: To check whether terms that represent the **same real-world meaning** are expressed consistently across the dataset.
@@ -319,3 +325,4 @@ if __name__ == '__main__' :
             file.write('\n')
     
     print('\n<SUCCESS>')
+
