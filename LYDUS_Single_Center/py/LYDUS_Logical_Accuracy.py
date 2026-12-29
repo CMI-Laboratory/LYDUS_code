@@ -6,7 +6,6 @@ import argparse
 import pandas as pd
 import numpy as np
 import openai
-from lydus_llm_utils import chat_params
 import statsmodels.formula.api as smf
 import torch
 import torch.nn as nn
@@ -15,6 +14,13 @@ from sklearn.svm import OneClassSVM
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import RobustScaler
 from torch.utils.data import TensorDataset, DataLoader
+
+# gpt-4o / gpt-4.1 style models are called with temperature=0 (reproducible); reasoning models (gpt-5*, o1/o3/o4*)
+# reject temperature/top_p/penalties, so nothing is sent and their default reasoning effort is used
+def chat_params(model, temperature=0, **classic_only):
+    if re.match(r'(gpt-5|o\d)', str(model or '').strip(), re.IGNORECASE):
+        return {}
+    return {'temperature': temperature, **classic_only}
 
 def resolve_name(answer, candidates) :
     """Map an LLM / user answer to one of the candidate names ('TABLE - variable' or a Value).
@@ -103,7 +109,7 @@ def llm_ask_recommend(client, model_ver, var_name_target, n, var_list_candidate)
     
     Important Rules :
     1. Do **not include** the target variable itself in the output.
-    2. Return exactly {n} variable names, seperate them by **!**.
+    2. Return exactly {n} variable names, separate them by **!**.
     3. Do **not repeat** any variable name - all must be unique.
     4. Return the variable names **exactly as it appears** in the provided list.
     5. Do **not include** any additional explanation.
@@ -229,7 +235,7 @@ def get_logical_accuracy(quiq:pd.DataFrame,
     
     df_procedure_quiq = df_quiq[df_quiq['Mapping_info_1'].str.contains('procedure', case = False, na = False)] 
     df_procedure_quiq = df_procedure_quiq[df_procedure_quiq['Is_categorical'] == 1]
-    df_procedure_quiq = df_procedure_quiq[df['Mapping_info_2'].str.contains('procedure_name', case = False, na = False)]  # procedure names only: Mapping_info_2 'procedure_info' (quantity, performed flag ...) excluded, like prescription_info
+    df_procedure_quiq = df_procedure_quiq[df_procedure_quiq['Mapping_info_2'].str.contains('procedure_name', case = False, na = False)]  # procedure names only (procedure_info and unmapped rows excluded), same rule as prescription_name
     df_procedure_quiq = df_procedure_quiq.dropna(subset = ['Value', 'Event_date']) # na drop 
 
     df_others_quiq = pd.concat([df_diagnosis_quiq, df_prescription_quiq, df_procedure_quiq], axis = 0)
@@ -733,4 +739,3 @@ if __name__ == '__main__' :
         file.write(f'Outlier Num = {outlier_num}\n')
 
     print('<SUCCESS>')
-
