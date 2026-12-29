@@ -10,7 +10,18 @@ import yaml
 from scipy.stats import wasserstein_distance
 from scipy.stats import skew, kurtosis
 from diptest import diptest
-from lydus_llm_utils import chat_params, responses_params, strip_code_fence
+
+# gpt-4o / gpt-4.1 style models are called with temperature=0 (reproducible); reasoning models (gpt-5*, o1/o3/o4*)
+# reject temperature/top_p/penalties, so nothing is sent and their default reasoning effort is used
+def chat_params(model, temperature=0, **classic_only):
+    if re.match(r'(gpt-5|o\d)', str(model or '').strip(), re.IGNORECASE):
+        return {}
+    return {'temperature': temperature, **classic_only}
+
+# remove ```lang ... ``` fences that models often wrap around structured answers
+def strip_code_fence(text):
+    text = re.sub(r'```[^\n]*\n', '', (text or '').strip())
+    return text.replace('```', '').strip()
 
 ### Structured 01 - Variable Name Consistency
 
@@ -75,7 +86,6 @@ def build_pair_mapping_with_llm(client, model, A_list, B_list):
   response = client.responses.create(
       model=model,
       input =[{"role": "user", "content": prompt}],
-      **responses_params(model),
   )
 
   return response.output_text
@@ -806,7 +816,6 @@ Sample Values:
             "role": "user",
             "content": prompt
         }],
-        **responses_params(model),
     )
 
     text = strip_code_fence(response.output_text)
@@ -1258,3 +1267,4 @@ if __name__ == '__main__' :
       file.write(f'07 Medical Code Consistency (%) = {medical_code_consistency:.2f}\n')
 
   print('SUCCESS')
+
