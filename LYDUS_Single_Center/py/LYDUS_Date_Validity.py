@@ -4,11 +4,17 @@ import argparse
 import datetime
 import pandas as pd
 import openai
-from lydus_llm_utils import chat_params
+import re
 from dateutil.parser import parse
 from tqdm import tqdm
 import gc
 
+# gpt-4o / gpt-4.1 style models are called with temperature=0 (reproducible); reasoning models (gpt-5*, o1/o3/o4*)
+# reject temperature/top_p/penalties, so nothing is sent and their default reasoning effort is used
+def chat_params(model, temperature=0, **classic_only):
+    if re.match(r'(gpt-5|o\d)', str(model or '').strip(), re.IGNORECASE):
+        return {}
+    return {'temperature': temperature, **classic_only}
 
 SYSTEM_CONTENT = """We will evaluate the quality of the medical data
 I want to verify that the date given is valid.
