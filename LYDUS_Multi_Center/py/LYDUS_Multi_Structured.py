@@ -83,7 +83,7 @@ def build_pair_mapping_with_llm(client, model, A_list, B_list):
   {B_list}
   """
 
-  response = client.chat.completions.create(
+  response = client.responses.create(
       model=model,
       input =[{"role": "user", "content": prompt}],
   )
@@ -126,6 +126,13 @@ def run_llm_pair_matching(client, model, A_list, B_list, chunk_size=50):
   pair_df['A'] = pair_df['A'].apply(normalize)
   pair_df['B'] = pair_df['B'].apply(normalize)
   pair_df['score'] = pd.to_numeric(pair_df['score'], errors = 'coerce')
+
+  # the LLM sometimes returns names that are not in the lists it was given (e.g. copies a Hospital B name
+  # to the A side); such pairs would count as matches in 01 and 06, so keep only names that really exist
+  exists = pair_df['A'].isin({normalize(v) for v in A_list}) & pair_df['B'].isin({normalize(v) for v in B_list})
+  if (~exists).any():
+      print(f'  [DROP] {(~exists).sum()} of {len(pair_df)} LLM pairs: variable name not found in the data')
+  pair_df = pair_df[exists]
   
   pair_df = pair_df[pair_df['score'] >= 0.8]
   pair_df = pair_df.sort_values(by = ['score', 'A', 'B'], ascending = [False, True, True]).reset_index(drop = True)
@@ -810,7 +817,7 @@ Sample Values:
 {sample_values_list}
 """
 
-    response = client.chat.completions.create(
+    response = client.responses.create(
         model=model,
         input=[{
             "role": "user",
@@ -1267,4 +1274,3 @@ if __name__ == '__main__' :
       file.write(f'07 Medical Code Consistency (%) = {medical_code_consistency:.2f}\n')
 
   print('SUCCESS')
-
