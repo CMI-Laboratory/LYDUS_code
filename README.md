@@ -28,21 +28,21 @@ This repository is part of the [LYDUS project](https://lydus.org/). It provides 
 
 Each row links to the available Python implementation and YAML configuration. The **LLaMA 3** column is populated only for the seven metrics with a separate local-model version. For Agent Skill links, see the consolidated [Agent Skills](#agent-skills) section. `—` means that no corresponding file is included in this repository snapshot.
 
-| Metric | Python | YAML config | LLaMA 3 Python |
-| --- | --- | --- | --- |
-| Completeness | [`.py`](<LYDUS_Single_Center/py/LYDUS_Completeness.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_completeness.yml>) | — |
-| Classification | [`.py`](<LYDUS_Single_Center/py/LYDUS_Classification.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_classification.yml>) | — |
-| Fidelity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Fidelity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_fidelity.yml>) | — |
-| Preciseness | [`.py`](<LYDUS_Single_Center/py/LYDUS_Preciseness.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_preciseness.yml>) | — |
-| Date Validity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Date_Validity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_date_validity.yml>) | [`.py`](<LYDUS_Single_Center/py%20(LLaMA3%20ver)/LYDUS_Date_Validity_LLaMA3.py>) |
-| Format Validity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Format_Validity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_format_validity.yml>) | [`.py`](<LYDUS_Single_Center/py%20(LLaMA3%20ver)/LYDUS_Format_Validity_LLaMA3.py>) |
+| Metric | Python | YAML config |
+| --- | --- | --- |
+| Completeness | [`.py`](<LYDUS_Single_Center/py/LYDUS_Completeness.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_completeness.yml>) |
+| Classification | [`.py`](<LYDUS_Single_Center/py/LYDUS_Classification.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_classification.yml>) |
+| Fidelity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Fidelity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_fidelity.yml>) |
+| Preciseness | [`.py`](<LYDUS_Single_Center/py/LYDUS_Preciseness.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_preciseness.yml>) |
+| Date Validity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Date_Validity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_date_validity.yml>) |
+| Format Validity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Format_Validity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_format_validity.yml>) |
 | Range Validity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Range_Validity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_range_validity.yml>) | — |
-| Sequence Validity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Sequence_Validity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_sequence_validity.yml>) | [`.py`](<LYDUS_Single_Center/py%20(LLaMA3%20ver)/LYDUS_Sequence_Validity_LLaMA3.py>) |
-| Cross-sectional Consistency | [`.py`](<LYDUS_Single_Center/py/LYDUS_Cross_Sectional_Consistency.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_cross_sectional_consistency.yml>) | [`.py`](<LYDUS_Single_Center/py%20(LLaMA3%20ver)/LYDUS_Cross_Sectional_Consistency_LLaMA3.py>) |
+| Sequence Validity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Sequence_Validity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_sequence_validity.yml>) |
+| Cross-sectional Consistency | [`.py`](<LYDUS_Single_Center/py/LYDUS_Cross_Sectional_Consistency.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_cross_sectional_consistency.yml>) |
 | Time-series Consistency | [`.py`](<LYDUS_Single_Center/py/LYDUS_Time_Series_Consistency.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_time_series_consistency.yml>) | — |
-| Logical Accuracy | [`.py`](<LYDUS_Single_Center/py/LYDUS_Logical_Accuracy.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_logical_accuracy.yml>) | [`.py`](<LYDUS_Single_Center/py%20(LLaMA3%20ver)/LYDUS_Logical_Accuracy_LLaMA3.py>) |
-| Note Accuracy | [`.py`](<LYDUS_Single_Center/py/LYDUS_Note_Accuracy.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_note_accuracy.yml>) | [`.py`](<LYDUS_Single_Center/py%20(LLaMA3%20ver)/LYDUS_Note_Accuracy_LLaMA3.py>) |
-| Note Fidelity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Note_Fidelity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_note_fidelity.yml>) | [`.py`](<LYDUS_Single_Center/py%20(LLaMA3%20ver)/LYDUS_Note_Fidelity_LLaMA3.py>) |
+| Logical Accuracy | [`.py`](<LYDUS_Single_Center/py/LYDUS_Logical_Accuracy.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_logical_accuracy.yml>) |
+| Note Accuracy | [`.py`](<LYDUS_Single_Center/py/LYDUS_Note_Accuracy.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_note_accuracy.yml>) |
+| Note Fidelity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Note_Fidelity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_note_fidelity.yml>) |
 | Class Diversity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Class_Diversity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_class_diversity.yml>) | — |
 | Instance Diversity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Instance_Diversity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_instance_diversity.yml>) | — |
 | Sentence Diversity | [`.py`](<LYDUS_Single_Center/py/LYDUS_Sentence_Diversity.py>) | [`.yml`](<LYDUS_Single_Center/yml/config_sentence_diversity.yml>) | — |
