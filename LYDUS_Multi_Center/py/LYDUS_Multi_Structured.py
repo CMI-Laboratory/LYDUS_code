@@ -85,7 +85,7 @@ def build_pair_mapping_with_llm(client, model, A_list, B_list):
 
   response = client.chat.completions.create(
       model=model,
-      input =[{"role": "user", "content": prompt}],
+      messages =[{"role": "user", "content": prompt}],
   )
 
   return response.choices[0].message.content
@@ -819,7 +819,7 @@ Sample Values:
 
     response = client.chat.completions.create(
         model=model,
-        input=[{
+        messages=[{
             "role": "user",
             "content": prompt
         }],
