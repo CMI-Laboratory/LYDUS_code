@@ -88,7 +88,7 @@ def build_pair_mapping_with_llm(client, model, A_list, B_list):
       input =[{"role": "user", "content": prompt}],
   )
 
-  return response.output_text
+  return response.choices[0].message.content
 
 def load_pairs(text):
   cleaned = text.strip()
@@ -825,7 +825,7 @@ Sample Values:
         }],
     )
 
-    text = strip_code_fence(response.output_text)
+    text = strip_code_fence(response.choices[0].message.content)
 
     try:
 
