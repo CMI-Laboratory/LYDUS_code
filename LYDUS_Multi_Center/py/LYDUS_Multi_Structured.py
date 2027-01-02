@@ -7,8 +7,7 @@ import re
 import random
 import argparse
 import yaml
-from scipy.stats import wasserstein_distance
-from scipy.stats import skew, kurtosis
+from scipy.stats import wasserstein_distance, ks_2samp
 from diptest import diptest
 
 # gpt-4o / gpt-4.1 style models are called with temperature=0 (reproducible); reasoning models (gpt-5*, o1/o3/o4*)
@@ -83,12 +82,12 @@ def build_pair_mapping_with_llm(client, model, A_list, B_list):
   {B_list}
   """
 
-  response = client.chat.completions.create(
+  response = client.responses.create(
       model=model,
-      messages =[{"role": "user", "content": prompt}],
+      input =[{"role": "user", "content": prompt}],
   )
 
-  return response.choices[0].message.content
+  return response.output_text
 
 def load_pairs(text):
   cleaned = text.strip()
@@ -324,6 +323,7 @@ def compute_surface_mismatch_from_pairs(df_A, df_B, pair_df, client, model):
 
 ### Structured 03 - Categorical Variable Distribution Homogeneity
 
+# log base 2, so the value is 0 (same distribution) to 1 (completely different); with the natural log the maximum was ln 2 = 0.693
 def js_divergence(p, q):
   p = np.array(p)
   q = np.array(q)
@@ -444,7 +444,10 @@ def compute_categorical_distribution_heterogeneity(df_A, df_B, df_surface):
       })
 
   # fixed columns so an empty result still works downstream
-  return pd.DataFrame(results, columns = ['A_var_name', 'B_var_name', 'A_dist', 'B_dist', 'js_divergence'])
+  result_df = pd.DataFrame(results, columns = ['A_var_name', 'B_var_name', 'A_dist', 'B_dist', 'js_divergence'])
+  # score in %: 100 = same distribution, 0 = completely different
+  result_df['distribution_homogeneity'] = (1 - result_df['js_divergence'].astype(float)) * 100
+  return result_df
 
 ### Structured 04 - Continuous Variable Distribution Homogeneity
 
@@ -489,26 +492,12 @@ def compute_wd(a, b):
       return wasserstein_distance(a, b)
   return np.nan
 
-def normalize_wd(row):
+# Kolmogorov-Smirnov statistic: largest gap between the two cumulative distributions, 0 (same) to 1 (no overlap)
+def compute_ks(a, b):
   # one side empty -> distance undefined, not 0 (= perfectly homogeneous) (issue #5)
-  if pd.isna(row['wasserstein_dist']):
-      return np.nan
-
-  vals = []
-
-  if isinstance(row['A_values'], list):
-      vals += row['A_values']
-  if isinstance(row['B_values'], list):
-      vals += row['B_values']
-
-  if len(vals) == 0:
-      return np.nan
-
-  std = np.std(vals)
-  if std == 0:
-      return 0
-
-  return row['wasserstein_dist'] / std
+  if isinstance(a, list) and isinstance(b, list) and len(a) > 0 and len(b) > 0:
+      return ks_2samp(a, b, method = 'asymp').statistic
+  return np.nan
 
 def compute_continuous_variable_distribution_homogeneity(df_A, df_B, pair_df):
   quiq_a_ = df_A.copy()
@@ -526,7 +515,13 @@ def compute_continuous_variable_distribution_homogeneity(df_A, df_B, pair_df):
       axis=1
   )
 
-  merged_dist['wd_normalized'] = merged_dist.apply(normalize_wd, axis=1)
+  merged_dist['ks_statistic'] = merged_dist.apply(
+      lambda row: compute_ks(row['A_values'], row['B_values']),
+      axis=1
+  )
+
+  # score in %: 100 = same distribution, 0 = no overlap. wasserstein_dist is kept for reference (original unit)
+  merged_dist['distribution_homogeneity'] = (1 - merged_dist['ks_statistic'].astype(float)) * 100
 
   merged_dist_ = merged_dist.drop(['A_values', 'B_values'], axis=1)
 
@@ -534,29 +529,45 @@ def compute_continuous_variable_distribution_homogeneity(df_A, df_B, pair_df):
       'A_var_name',
       'B_var_name',
       'wasserstein_dist',
-      'wd_normalized',
+      'ks_statistic',
+      'distribution_homogeneity',
   ]]
 
   return merged_dist_
 
 ### Structured 05 - Continuous Variable Distribution Shape Consistency
 
+# L-skewness (-1 to 1) and L-kurtosis (-0.25 to 1): skewness and kurtosis from L-moments. Unlike the ordinary
+# ones they are bounded, so a few extreme values cannot make them explode.
+def l_moment_ratios(values):
+    x = np.sort(np.asarray(values, dtype = float))
+    n = len(x)
+    if x[0] == x[-1]:  # a single repeated value has no shape
+        return np.nan, np.nan
+
+    i = np.arange(n)
+    b0 = x.mean()
+    b1 = np.sum(i / (n - 1) * x) / n
+    b2 = np.sum(i * (i - 1) / ((n - 1) * (n - 2)) * x) / n
+    b3 = np.sum(i * (i - 1) * (i - 2) / ((n - 1) * (n - 2) * (n - 3)) * x) / n
+
+    l2 = 2 * b1 - b0
+    l3 = 6 * b2 - 6 * b1 + b0
+    l4 = 20 * b3 - 30 * b2 + 12 * b1 - b0
+    return l3 / l2, l4 / l2
+
 def extract_distribution_features(values):
 
     if not isinstance(values, list) or len(values) < 20:
         return {
-            "skew": np.nan,
-            "kurtosis": np.nan,
+            "l_skew": np.nan,
+            "l_kurtosis": np.nan,
             "dip": np.nan
         }
 
     values = np.array(values)
 
-    # skewness
-    sk = skew(values)
-
-    # kurtosis
-    kt = kurtosis(values)
+    l_skew, l_kurtosis = l_moment_ratios(values)
 
     # dip statistic
     try:
@@ -565,8 +576,8 @@ def extract_distribution_features(values):
         dip = np.nan
 
     return {
-        "skew": sk,
-        "kurtosis": kt,
+        "l_skew": l_skew,
+        "l_kurtosis": l_kurtosis,
         "dip": dip
     }
 
@@ -584,31 +595,36 @@ def compute_continuous_variable_distribution_shape_consistency(df_A, df_B, pair_
   merged_dist['A_feat'] = merged_dist['A_values'].apply(extract_distribution_features)
   merged_dist['B_feat'] = merged_dist['B_values'].apply(extract_distribution_features)
 
-  merged_dist['A_skew'] = merged_dist['A_feat'].apply(lambda x: x['skew'])
-  merged_dist['B_skew'] = merged_dist['B_feat'].apply(lambda x: x['skew'])
+  merged_dist['A_l_skew'] = merged_dist['A_feat'].apply(lambda x: x['l_skew'])
+  merged_dist['B_l_skew'] = merged_dist['B_feat'].apply(lambda x: x['l_skew'])
   
-  merged_dist['A_kurtosis'] = merged_dist['A_feat'].apply(lambda x: x['kurtosis'])
-  merged_dist['B_kurtosis'] = merged_dist['B_feat'].apply(lambda x: x['kurtosis'])
+  merged_dist['A_l_kurtosis'] = merged_dist['A_feat'].apply(lambda x: x['l_kurtosis'])
+  merged_dist['B_l_kurtosis'] = merged_dist['B_feat'].apply(lambda x: x['l_kurtosis'])
   
   merged_dist['A_dip'] = merged_dist['A_feat'].apply(lambda x: x['dip'])
   merged_dist['B_dip'] = merged_dist['B_feat'].apply(lambda x: x['dip'])
 
+  # each difference is divided by the largest it can be (L-skewness 2, L-kurtosis 1.25, dip 0.25) -> 0 to 1
   merged_dist['shape_distance'] = (
-    abs(merged_dist['A_skew'] - merged_dist['B_skew']) +
-    abs(merged_dist['A_kurtosis'] - merged_dist['B_kurtosis']) +
-    abs(merged_dist['A_dip'] - merged_dist['B_dip'])
-  )
-  
+    abs(merged_dist['A_l_skew'] - merged_dist['B_l_skew']) / 2 +
+    abs(merged_dist['A_l_kurtosis'] - merged_dist['B_l_kurtosis']) / 1.25 +
+    abs(merged_dist['A_dip'] - merged_dist['B_dip']) / 0.25
+  ) / 3
+
+  # score in %: 100 = same shape
+  merged_dist['shape_consistency'] = (1 - merged_dist['shape_distance']) * 100
+
   merged_dist_ = merged_dist[[
     'A_var_name',
     'B_var_name',
-    'A_skew',
-    'B_skew',
-    'A_kurtosis',
-    'B_kurtosis',
+    'A_l_skew',
+    'B_l_skew',
+    'A_l_kurtosis',
+    'B_l_kurtosis',
     'A_dip',
     'B_dip',
-    'shape_distance'
+    'shape_distance',
+    'shape_consistency'
   ]]
 
   return merged_dist_
@@ -817,15 +833,15 @@ Sample Values:
 {sample_values_list}
 """
 
-    response = client.chat.completions.create(
+    response = client.responses.create(
         model=model,
-        messages=[{
+        input=[{
             "role": "user",
             "content": prompt
         }],
     )
 
-    text = strip_code_fence(response.choices[0].message.content)
+    text = strip_code_fence(response.output_text)
 
     try:
 
@@ -1203,29 +1219,31 @@ if __name__ == '__main__' :
 
     print('Structured 03 - Categorical Variable Distribution Homogeneity')
     df_cat_dist = compute_categorical_distribution_heterogeneity(df_A_categorical, df_B_categorical, df_surface)
-    categorical_variable_distribution_mean = df_cat_dist['js_divergence'].mean()
-    categorical_variable_distribution_std = df_cat_dist['js_divergence'].std()
+    categorical_variable_distribution_mean = df_cat_dist['distribution_homogeneity'].mean()
+    categorical_variable_distribution_std = df_cat_dist['distribution_homogeneity'].std()
     df_cat_dist.reset_index(drop = True).to_csv(save_path  + '/03_Categorical_value_distribution_homogeneity.csv', index = False)
     print(f'mean: {categorical_variable_distribution_mean:.3f}\n')
     print(f'std: {categorical_variable_distribution_std:.3f}\n')
 
     with open(save_path + '/LYDUS_multi_structured_total_results.txt', 'a', encoding = 'utf-8') as file :
       file.write(f'02 Categorical Value Consistency (%) = {categorical_value_consistency:.2f}\n')
-      file.write(f'03 Categorical Variable Distribution Homogeneity - mean = {categorical_variable_distribution_mean:.2f}\n')
-      file.write(f'03 Categorical Variable Distribution Homogeneity - std = {categorical_variable_distribution_std:.2f}\n')
+      file.write(f'03 Categorical Variable Distribution Homogeneity (%) - mean = {categorical_variable_distribution_mean:.2f}\n')
+      file.write(f'03 Categorical Variable Distribution Homogeneity (%) - std = {categorical_variable_distribution_std:.2f}\n')
 
+  # 04-05 compare numbers only: Is_categorical = 0 also holds dates and free text, so keep the pairs whose
+  # variable is numeric (Variable_type) at both centers. 01 above still compares the names of all variables.
   numeric_A = df_A_continuous.loc[df_A_continuous['Variable_type'].astype(str).str.contains('numeric', case = False), 'Variable_name'].apply(normalize).unique()
   numeric_B = df_B_continuous.loc[df_B_continuous['Variable_type'].astype(str).str.contains('numeric', case = False), 'Variable_name'].apply(normalize).unique()
   pair_df_continuous = pair_df_continuous[pair_df_continuous['A_var_name'].isin(numeric_A) & pair_df_continuous['B_var_name'].isin(numeric_B)]
-    
+
   if pair_df_continuous.empty:
     pass
   else:
     print('Structured 04 - Continuous Variable Distribution Homogeneity')
     merged_dist = compute_continuous_variable_distribution_homogeneity(df_A_continuous, df_B_continuous, pair_df_continuous)
-    continuous_variable_distribution_mean = merged_dist['wd_normalized'].mean()
-    continuous_variable_distribution_std = merged_dist['wd_normalized'].std()
-    continuous_variable_distribution_median = merged_dist['wd_normalized'].median()
+    continuous_variable_distribution_mean = merged_dist['distribution_homogeneity'].mean()
+    continuous_variable_distribution_std = merged_dist['distribution_homogeneity'].std()
+    continuous_variable_distribution_median = merged_dist['distribution_homogeneity'].median()
     merged_dist.reset_index(drop = True).to_csv(save_path  + '/04_Continuous_variable_distribution_homogeneity.csv', index = False)
     print(f'mean: {continuous_variable_distribution_mean:.3f}\n')
     print(f'std: {continuous_variable_distribution_std:.3f}\n')
@@ -1233,22 +1251,21 @@ if __name__ == '__main__' :
 
     print('Structured 05 - Continuous Variable Distribution Shape Consistency')
     merged_dist_2 = compute_continuous_variable_distribution_shape_consistency(df_A_continuous, df_B_continuous, pair_df_continuous)
-    continuous_variable_distribution_shape_mean = merged_dist_2['shape_distance'].mean()
-    continuous_variable_distribution_shape_std = merged_dist_2['shape_distance'].std()
-    # shape_distance is unbounded (kurtosis of long-tailed variables) -> also report the median (issue #7)
-    continuous_variable_distribution_shape_median = merged_dist_2['shape_distance'].median()
+    continuous_variable_distribution_shape_mean = merged_dist_2['shape_consistency'].mean()
+    continuous_variable_distribution_shape_std = merged_dist_2['shape_consistency'].std()
+    continuous_variable_distribution_shape_median = merged_dist_2['shape_consistency'].median()
     merged_dist_2.reset_index(drop = True).to_csv(save_path + '/05_Continuous_variable_distribution_shape_consistency.csv', index = False)
     print(f'mean: {continuous_variable_distribution_shape_mean:.3f}\n')
     print(f'std: {continuous_variable_distribution_shape_std:.3f}\n')
     print(f'median: {continuous_variable_distribution_shape_median:.3f}\n')
 
     with open(save_path + '/LYDUS_multi_structured_total_results.txt', 'a', encoding = 'utf-8') as file :
-      file.write(f'04 Continuous Variable Distribution Homogeneity - mean = {continuous_variable_distribution_mean:.2f}\n')
-      file.write(f'04 Continuous Variable Distribution Homogeneity - std = {continuous_variable_distribution_std:.2f}\n')
-      file.write(f'04 Continuous Variable Distribution Homogeneity - median = {continuous_variable_distribution_median:.2f}\n')
-      file.write(f'05 Continuous Variable Distribution Shape Consistency - mean = {continuous_variable_distribution_shape_mean:.2f}\n')
-      file.write(f'05 Continuous Variable Distribution Shape Consistency - std = {continuous_variable_distribution_shape_std:.2f}\n')
-      file.write(f'05 Continuous Variable Distribution Shape Consistency - median = {continuous_variable_distribution_shape_median:.2f}\n')
+      file.write(f'04 Continuous Variable Distribution Homogeneity (%) - mean = {continuous_variable_distribution_mean:.2f}\n')
+      file.write(f'04 Continuous Variable Distribution Homogeneity (%) - std = {continuous_variable_distribution_std:.2f}\n')
+      file.write(f'04 Continuous Variable Distribution Homogeneity (%) - median = {continuous_variable_distribution_median:.2f}\n')
+      file.write(f'05 Continuous Variable Distribution Shape Consistency (%) - mean = {continuous_variable_distribution_shape_mean:.2f}\n')
+      file.write(f'05 Continuous Variable Distribution Shape Consistency (%) - std = {continuous_variable_distribution_shape_std:.2f}\n')
+      file.write(f'05 Continuous Variable Distribution Shape Consistency (%) - median = {continuous_variable_distribution_shape_median:.2f}\n')
 
   if pair_df_unit.empty:
     pass
