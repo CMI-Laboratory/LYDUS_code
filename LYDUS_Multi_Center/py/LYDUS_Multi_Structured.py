@@ -7,7 +7,7 @@ import re
 import random
 import argparse
 import yaml
-from scipy.stats import wasserstein_distance, ks_2samp
+from scipy.stats import ks_2samp
 from diptest import diptest
 
 # gpt-4o / gpt-4.1 style models are called with temperature=0 (reproducible); reasoning models (gpt-5*, o1/o3/o4*)
@@ -82,12 +82,12 @@ def build_pair_mapping_with_llm(client, model, A_list, B_list):
   {B_list}
   """
 
-  response = client.responses.create(
+  response = client.chat.completions.create(
       model=model,
-      input =[{"role": "user", "content": prompt}],
+      messages =[{"role": "user", "content": prompt}],
   )
 
-  return response.output_text
+  return response.choices[0].message.content
 
 def load_pairs(text):
   cleaned = text.strip()
@@ -487,11 +487,6 @@ def build_pair_distribution(df_A, df_B, pair_df):
 
   return pd.DataFrame(results)
 
-def compute_wd(a, b):
-  if isinstance(a, list) and isinstance(b, list) and len(a) > 0 and len(b) > 0:
-      return wasserstein_distance(a, b)
-  return np.nan
-
 # Kolmogorov-Smirnov statistic: largest gap between the two cumulative distributions, 0 (same) to 1 (no overlap)
 def compute_ks(a, b):
   # one side empty -> distance undefined, not 0 (= perfectly homogeneous) (issue #5)
@@ -510,11 +505,6 @@ def compute_continuous_variable_distribution_homogeneity(df_A, df_B, pair_df):
 
   merged_dist = build_pair_distribution(quiq_a_, quiq_b_, pair_df)
 
-  merged_dist['wasserstein_dist'] = merged_dist.apply(
-      lambda row: compute_wd(row['A_values'], row['B_values']),
-      axis=1
-  )
-
   merged_dist['ks_statistic'] = merged_dist.apply(
       lambda row: compute_ks(row['A_values'], row['B_values']),
       axis=1
@@ -528,7 +518,6 @@ def compute_continuous_variable_distribution_homogeneity(df_A, df_B, pair_df):
   merged_dist_ = merged_dist_[[
       'A_var_name',
       'B_var_name',
-      'wasserstein_dist',
       'ks_statistic',
       'distribution_homogeneity',
   ]]
@@ -833,15 +822,15 @@ Sample Values:
 {sample_values_list}
 """
 
-    response = client.responses.create(
+    response = client.chat.completions.create(
         model=model,
-        input=[{
+        messages=[{
             "role": "user",
             "content": prompt
         }],
     )
 
-    text = strip_code_fence(response.output_text)
+    text = strip_code_fence(response.choices[0].messsage.content)
 
     try:
 
@@ -1220,15 +1209,13 @@ if __name__ == '__main__' :
     print('Structured 03 - Categorical Variable Distribution Homogeneity')
     df_cat_dist = compute_categorical_distribution_heterogeneity(df_A_categorical, df_B_categorical, df_surface)
     categorical_variable_distribution_mean = df_cat_dist['distribution_homogeneity'].mean()
-    categorical_variable_distribution_std = df_cat_dist['distribution_homogeneity'].std()
     df_cat_dist.reset_index(drop = True).to_csv(save_path  + '/03_Categorical_value_distribution_homogeneity.csv', index = False)
     print(f'mean: {categorical_variable_distribution_mean:.3f}\n')
     print(f'std: {categorical_variable_distribution_std:.3f}\n')
 
     with open(save_path + '/LYDUS_multi_structured_total_results.txt', 'a', encoding = 'utf-8') as file :
       file.write(f'02 Categorical Value Consistency (%) = {categorical_value_consistency:.2f}\n')
-      file.write(f'03 Categorical Variable Distribution Homogeneity (%) - mean = {categorical_variable_distribution_mean:.2f}\n')
-      file.write(f'03 Categorical Variable Distribution Homogeneity (%) - std = {categorical_variable_distribution_std:.2f}\n')
+      file.write(f'03 Categorical Variable Distribution Homogeneity (%) = {categorical_variable_distribution_mean:.2f}\n')
 
   # 04-05 compare numbers only: Is_categorical = 0 also holds dates and free text, so keep the pairs whose
   # variable is numeric (Variable_type) at both centers. 01 above still compares the names of all variables.
@@ -1242,8 +1229,6 @@ if __name__ == '__main__' :
     print('Structured 04 - Continuous Variable Distribution Homogeneity')
     merged_dist = compute_continuous_variable_distribution_homogeneity(df_A_continuous, df_B_continuous, pair_df_continuous)
     continuous_variable_distribution_mean = merged_dist['distribution_homogeneity'].mean()
-    continuous_variable_distribution_std = merged_dist['distribution_homogeneity'].std()
-    continuous_variable_distribution_median = merged_dist['distribution_homogeneity'].median()
     merged_dist.reset_index(drop = True).to_csv(save_path  + '/04_Continuous_variable_distribution_homogeneity.csv', index = False)
     print(f'mean: {continuous_variable_distribution_mean:.3f}\n')
     print(f'std: {continuous_variable_distribution_std:.3f}\n')
@@ -1252,20 +1237,14 @@ if __name__ == '__main__' :
     print('Structured 05 - Continuous Variable Distribution Shape Consistency')
     merged_dist_2 = compute_continuous_variable_distribution_shape_consistency(df_A_continuous, df_B_continuous, pair_df_continuous)
     continuous_variable_distribution_shape_mean = merged_dist_2['shape_consistency'].mean()
-    continuous_variable_distribution_shape_std = merged_dist_2['shape_consistency'].std()
-    continuous_variable_distribution_shape_median = merged_dist_2['shape_consistency'].median()
     merged_dist_2.reset_index(drop = True).to_csv(save_path + '/05_Continuous_variable_distribution_shape_consistency.csv', index = False)
     print(f'mean: {continuous_variable_distribution_shape_mean:.3f}\n')
     print(f'std: {continuous_variable_distribution_shape_std:.3f}\n')
     print(f'median: {continuous_variable_distribution_shape_median:.3f}\n')
 
     with open(save_path + '/LYDUS_multi_structured_total_results.txt', 'a', encoding = 'utf-8') as file :
-      file.write(f'04 Continuous Variable Distribution Homogeneity (%) - mean = {continuous_variable_distribution_mean:.2f}\n')
-      file.write(f'04 Continuous Variable Distribution Homogeneity (%) - std = {continuous_variable_distribution_std:.2f}\n')
-      file.write(f'04 Continuous Variable Distribution Homogeneity (%) - median = {continuous_variable_distribution_median:.2f}\n')
-      file.write(f'05 Continuous Variable Distribution Shape Consistency (%) - mean = {continuous_variable_distribution_shape_mean:.2f}\n')
-      file.write(f'05 Continuous Variable Distribution Shape Consistency (%) - std = {continuous_variable_distribution_shape_std:.2f}\n')
-      file.write(f'05 Continuous Variable Distribution Shape Consistency (%) - median = {continuous_variable_distribution_shape_median:.2f}\n')
+      file.write(f'04 Continuous Variable Distribution Homogeneity (%) = {continuous_variable_distribution_mean:.2f}\n')
+      file.write(f'05 Continuous Variable Distribution Shape Consistency (%) = {continuous_variable_distribution_shape_mean:.2f}\n')
 
   if pair_df_unit.empty:
     pass
