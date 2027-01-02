@@ -1,3 +1,9 @@
+"""
+노트 텍스트 길이 동질성 분석 (B-2)
+사용법:
+    python LYDUS_Multi_Unstructured_2.py --config config_multi_unstructured_2.yml
+"""
+
 import argparse
 import os
 import yaml
@@ -5,7 +11,7 @@ import pandas as pd
 import numpy as np
 import warnings
 from itertools import combinations
-from scipy.stats import wasserstein_distance
+from scipy.stats import wasserstein_distance, ks_2samp
 
 warnings.filterwarnings('ignore')
 
@@ -52,11 +58,11 @@ def make_note_df(q1: pd.DataFrame, q2: pd.DataFrame, cfg: dict = None) -> pd.Dat
 
 
 # ──────────────────────────────────────────
-# 3. B-2: 텍스트 길이 이질성
+# 3. B-2: 텍스트 길이 동질성
 # ──────────────────────────────────────────
 def run_b2(note_df: pd.DataFrame, min_n_wd: int) -> pd.DataFrame:
     print('=' * 60)
-    print('B-2: 텍스트 길이 이질성 (Wasserstein distance)')
+    print('B-2: 텍스트 길이 동질성 (KS statistic, %)')
     print('=' * 60)
 
     b2_rows = []
@@ -84,18 +90,14 @@ def run_b2(note_df: pd.DataFrame, min_n_wd: int) -> pd.DataFrame:
             print(f'          {s2:<15}  건수={len(lb):>4}  최소={int(lb.min()):>6}자  중앙값={int(np.median(lb)):>6}자  평균={int(lb.mean()):>6}자  최대={int(lb.max()):>6}자')
 
             wd = wasserstein_distance(la, lb)
-            pooled_median = float(np.median(np.concatenate([la, lb])))
-            wd_normalized = round(wd / pooled_median, 4) if pooled_median > 0 else None
+            # KS statistic: largest gap between the two cumulative length distributions, 0 (same) to 1 (no overlap)
+            ks = ks_2samp(la, lb, method='asymp').statistic
+            homogeneity = round((1 - ks) * 100, 2)
 
-            print(f'  Step 2  Wasserstein distance = {wd:.1f}자')
+            print(f'  Step 2  Wasserstein distance = {wd:.1f}자 (참고)')
             print(f'          해석: 평균적으로 {wd:.0f}자만큼 두 기관 노트 길이가 다름')
-            print(f'  Step 3  정규화 (WD / Pooled median length)')
-            print(f'          Pooled median length = {pooled_median:.1f}자  (두 기관 통합 분포의 중앙값)')
-            if wd_normalized is None:  # pooled median 0 (empty notes): ratio undefined
-                print(f'          WD / Pooled median   = 계산 불가 (Pooled median = 0)')
-            else:
-                print(f'          WD / Pooled median   = {wd_normalized:.4f}  ({wd_normalized * 100:.2f}%)')
-                print(f'          해석: 두 기관의 길이 차이가 전체 노트 길이 대비 {wd_normalized * 100:.1f}% 수준')
+            print(f'  Step 3  KS 통계량 = {ks:.4f}')
+            print(f'          길이 동질성 = {homogeneity:.2f}%  (100% = 길이 분포 동일, 0% = 겹치지 않음)')
 
             b2_rows.append({
                 'Note_type':            note_type,
@@ -106,8 +108,8 @@ def run_b2(note_df: pd.DataFrame, min_n_wd: int) -> pd.DataFrame:
                 'Median_A':             int(np.median(la)),
                 'Median_B':             int(np.median(lb)),
                 'Wasserstein_distance': round(wd, 2),
-                'Median_pooled':        round(pooled_median, 2),
-                'WD_normalized':        wd_normalized,
+                'KS_statistic':         round(ks, 4),
+                'Length_homogeneity':   homogeneity,
             })
 
     return pd.DataFrame(b2_rows)
@@ -144,31 +146,31 @@ def main():
     print('=' * 60)
 
     os.makedirs(cfg['save_path'], exist_ok=True)
-    total_file = os.path.join(cfg['save_path'], 'Note_text_length_heterogeneity_total.txt')
+    total_file = os.path.join(cfg['save_path'], 'Note_text_length_homogeneity_total.txt')
 
     if b2.empty:
         print('[결과 없음] 유효한 노트 유형이 없습니다.')
         with open(total_file, 'w', encoding='utf-8') as f:
-            f.write('<LYDUS - Multi Unstructured - Note Text Length Heterogeneity>\n')
-            f.write('Note Text Length Heterogeneity = not computed (no note type with enough notes at both sites)\n')
+            f.write('<LYDUS - Multi Unstructured - Note Text Length Homogeneity>\n')
+            f.write('Note Text Length Homogeneity = not computed (no note type with enough notes at both sites)\n')
     else:
         print(b2[['Note_type', 'Site_A', 'Site_B', 'Median_A', 'Median_B',
-                   'Wasserstein_distance', 'Median_pooled', 'WD_normalized']].to_string(index=False))
-        out_file = os.path.join(cfg['save_path'], 'Note_text_length_heterogeneity.csv')
+                   'Wasserstein_distance', 'KS_statistic', 'Length_homogeneity']].to_string(index=False))
+        out_file = os.path.join(cfg['save_path'], 'Note_text_length_homogeneity.csv')
         b2.to_csv(out_file, index=False, encoding='utf-8-sig')
         print(f'\n결과 저장 완료: {out_file}')
 
         # summary over note types, like the other metrics' *_total files
         wd = pd.to_numeric(b2['Wasserstein_distance'], errors='coerce')
-        wdn = pd.to_numeric(b2['WD_normalized'], errors='coerce')  # None (median length 0) -> NaN, skipped
+        hom = b2['Length_homogeneity']
         with open(total_file, 'w', encoding='utf-8') as f:
-            f.write('<LYDUS - Multi Unstructured - Note Text Length Heterogeneity>\n')
+            f.write('<LYDUS - Multi Unstructured - Note Text Length Homogeneity>\n')
             f.write(f'Note types compared = {len(b2)}\n')
+            f.write(f'Note Text Length Homogeneity (%) - mean = {hom.mean():.2f}\n')
+            f.write(f'Note Text Length Homogeneity (%) - std = {hom.std():.2f}\n')
+            f.write(f'Note Text Length Homogeneity (%) - median = {hom.median():.2f}\n')
             f.write(f'Wasserstein distance (characters) - mean = {wd.mean():.2f}\n')
             f.write(f'Wasserstein distance (characters) - median = {wd.median():.2f}\n')
-            f.write(f'WD normalized - mean = {wdn.mean():.4f}\n')
-            f.write(f'WD normalized - std = {wdn.std():.4f}\n')
-            f.write(f'WD normalized - median = {wdn.median():.4f}\n')
         print(f'요약 저장 완료: {total_file}')
 
 
