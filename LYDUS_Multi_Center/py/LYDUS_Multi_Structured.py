@@ -338,7 +338,7 @@ def js_divergence(p, q):
   m = 0.5 * (p + q)
 
   def kl(a, b):
-      return np.sum(a * np.log(a / b))
+      return np.sum(a * np.log2(a / b))
 
   return 0.5 * kl(p, m) + 0.5 * kl(q, m)
 
@@ -1214,6 +1214,10 @@ if __name__ == '__main__' :
       file.write(f'03 Categorical Variable Distribution Homogeneity - mean = {categorical_variable_distribution_mean:.2f}\n')
       file.write(f'03 Categorical Variable Distribution Homogeneity - std = {categorical_variable_distribution_std:.2f}\n')
 
+  numeric_A = df_A_continuous.loc[df_A_continuous['Variable_type'].astype(str).str.contains('numeric', case = False), 'Variable_name'].apply(normalize).unique()
+  numeric_B = df_B_continuous.loc[df_B_continuous['Variable_type'].astype(str).str.contains('numeric', case = False), 'Variable_name'].apply(normalize).unique()
+  pair_df_continuous = pair_df_continuous[pair_df_continuous['A_var_name'].isin(numeric_A) & pair_df_continuous['B_var_name'].isin(numeric_B)]
+    
   if pair_df_continuous.empty:
     pass
   else:
