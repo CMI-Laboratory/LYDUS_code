@@ -18,20 +18,24 @@ def draw_histogram (save_path, idx, identifier, hist_values) :
     plt.savefig(save_path + f'/preciseness_histograms/{idx}_{table_name}_{variable_name}.png')
     plt.close()
     
+# normalized Gini-Simpson of the last significant digit: (1 - sum p^2) / (1 - 1/K)
+# K is fixed at 10 (digits 0-9), not the number of digits observed: values rounded to 0 or 5 use only
+# two digits and must score low (55.56%), not 100%. All ten digits equally frequent -> 100%.
+DIGIT_NUM = 10
+
 def _gini_simpson(data):
     total_count = len(data)
     counter = Counter(data)
     gini_index = 1.0
-    diversity = round(len(counter)/total_count, 3)
 
     for count in counter.values():
 
         probability = count / total_count
         gini_index -= probability**2
 
-    gini_index = round(gini_index*100, 2)
+    gini_index = round(gini_index / (1 - 1/DIGIT_NUM) * 100, 2)
 
-    return gini_index, diversity
+    return gini_index
 
 def _round_at_3(x):
     d = Decimal(str(x))
@@ -117,8 +121,8 @@ def get_preciseness(quiq:pd.DataFrame):
         dftemp2['Value'] = dftemp2['Value'].apply(_multiply_by, args=(3-iterr,))
         values = []
         for j in range(len(dftemp2)):
-            values.append(int(dftemp2['Value'][j]%10))
-        a, b = _gini_simpson(values)
+            values.append(int(abs(dftemp2['Value'][j])%10))  # abs: -3 and 3 have the same last digit (Decimal % keeps the sign)
+        a = _gini_simpson(values)
         totaltable['Total_num'][i] = len(dftemp2)
         totaltable['Decimal_num'][i] = decimalnum
         totaltable['Preciseness (%)'][i] = a
@@ -165,5 +169,3 @@ if __name__ == '__main__' :
         draw_histogram(save_path, idx, current_identifier, histogram_values[current_identifier])
     
     print('\n<SUCCESS>')
-
-
