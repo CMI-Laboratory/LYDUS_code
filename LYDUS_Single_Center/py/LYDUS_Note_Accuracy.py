@@ -48,10 +48,44 @@ def _clinical_answer_is_error(answer_text):
     """True = error reported, False = no error, None = no answer found.
     The answer is what follows the category label, e.g. ': No (none)', ': Yes (wrong side)', or
     for an echoed JSON key ': Yes/No (Brief Reason)": "Type 2 DM; should be type 1"'."""
-    answer = _FORMAT_ECHO.sub('', answer_text).strip(' \t:"\'-,{}')
+    answer = _FORMAT_ECHO.sub('', answer_text).strip(' \t\r:"\'-,{}*`')   # '*': markdown bold labels
     if not answer:
         return None
     return not answer.lower().startswith('no')
+
+
+# the 6 categories asked in the clinical prompt; all of them are scored
+# ('errors?': the prompt's first label is plural, "Spelling or Grammatical Errors")
+CLINICAL_ERROR_LABELS = [re.compile(p, re.IGNORECASE) for p in (
+    r'spelling (?:or|and|/) grammatical errors?',
+    r'diagnostic information errors?',
+    r'drug information errors?',
+    r'procedure information errors?',
+    r'demographic information errors?',
+    r'date information errors?',
+)]
+
+
+def score_clinical_answer(answer):
+    """Accuracy (%) of one clinical note = categories without an error / categories answered * 100
+    (6 categories -> 0, 16.67, ..., 100). None if no category was answered."""
+    if not isinstance(answer, str):
+        return None
+    has_error = {}   # one vote per category: an error on any of its lines counts once
+    for line in answer.split('\n'):
+        for label in CLINICAL_ERROR_LABELS:
+            match = label.search(line)
+            if match is None:
+                continue
+            # judge only the answer after the label: models often echo the format
+            # "<label>: Yes/No (Brief Reason)" as a JSON key, and the old `'No' in line`
+            # then counted every line as "no error"
+            is_error = _clinical_answer_is_error(line[match.end():])
+            if is_error is not None:
+                has_error[label.pattern] = has_error.get(label.pattern, False) or is_error
+    if not has_error:
+        return None
+    return (len(has_error) - sum(has_error.values())) / len(has_error) * 100
 
 
 def _parse_json_like(text):
@@ -162,36 +196,12 @@ def _run_clinical(quiq: pd.DataFrame, openai_client: openai.OpenAI, model: str) 
 
     process_rows(value_col='Value', result_col='Accuracy_clinical')
 
-    def check_error1(cell_content):
-        try : 
-            lines = cell_content.split('\n')
-            columns_to_check = ['Diagnostic Information Error', 'Procedure Information Error']
-            total_count = 0
-            no_error_count = 0
-            for line in lines:
-                for col in columns_to_check:
-                    if col in line:
-                        # judge only the answer after the label: models often echo the format
-                        # "<label>: Yes/No (Brief Reason)" as a JSON key, and the old `'No' in line`
-                        # then counted every line as "no error"
-                        is_error = _clinical_answer_is_error(line.split(col, 1)[1])
-                        if is_error is None:
-                            continue
-                        total_count += 1
-                        if not is_error:
-                            no_error_count += 1
-            if total_count == 0:
-                return None
-            return no_error_count / total_count * 100
-        except :
-            return None
-
     if 'Accuracy_clinical' not in df.columns:
         df.insert(len(df.columns), 'Accuracy_clinical', None)
         df.insert(len(df.columns), 'Accuracy_clinical_result', None)
         return df, None, None
 
-    df['Accuracy_clinical_result'] = df['Accuracy_clinical'].apply(check_error1)
+    df['Accuracy_clinical_result'] = df['Accuracy_clinical'].apply(score_clinical_answer)
     return df, df['Accuracy_clinical_result'].mean(), df['Accuracy_clinical_result'].std()
 
 def _run_radiology(quiq: pd.DataFrame, openai_client: openai.OpenAI, model: str):
